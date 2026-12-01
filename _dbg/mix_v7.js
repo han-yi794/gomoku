@@ -23,7 +23,7 @@ const shallow = dataLines(nn + 'dump_v2.txt');
 const mid = dataLines(nn + 'dump_v4.txt');
 const deep3s = loadOr([nn + 'dump_v6.txt', 'D:/gomoku/_dbg/v6_more.txt'], '3s-sanitized');
 const deep10s = loadOr([nn + 'dump_v6deep.txt', 'D:/gomoku/_dbg/v6deep_more.txt'], '10s-deep');
-const deep30s = loadOr([nn + 'dump_v7.txt', nn + 'dump_v7b.txt', nn + 'dump_v7c.txt', nn + 'dump_v7d.txt'], '30s-deep');
+const deep30s = loadOr([nn + 'dump_v7.txt', nn + 'dump_v7b.txt', nn + 'dump_v7c.txt', nn + 'dump_v7d.txt', nn + 'dump_v7e.txt', nn + 'dump_v7f.txt'], '30s-deep');
 
 const out = [...shallow, ...mid, ...deep3s, ...deep3s, ...deep3s, ...deep10s, ...deep10s, ...deep10s, ...deep30s, ...deep30s, ...deep30s];
 fs.writeFileSync('D:/gomoku/_dbg/mix_v7.txt', out.join('\n') + '\n');
