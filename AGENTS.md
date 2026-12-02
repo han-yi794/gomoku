@@ -170,6 +170,20 @@ v6 = 浅 12621 + 800ms 2927 + 3s 消毒 ×3 + 10s 深 ×3；判定链：5s/2s A/
 - **取舍结论（用户决策流程收口）：不采用 v7，保留远端 v6 为工作版本**。30s 深标签修复关键局面的能力得到确认（m12 从硬败着变为正确选点，静态排名差距 27 万→51 万），但尚不能转化为档位棋力。v7 全部资产（2460 行 30s 数据、clean/mix 两套权重、复现脚本、结论）归档于 `handoff/nnue-v7` 分支。
 - **下一轮方向（不要重采数据，先调混合权重）**：30s 集 ×3 使份额 8.5%→14.8% 即造成 5s 崩坏；下一轮做权重扫描（30s ×1 / 20s 标签档 / 仅深集训末层）而非加深数据。若权重扫描能同时保住 m12 修复与档位强度，再谈默认启用。
 
+## 外部参照引擎 Rapfi（2026-12-02 搭建，棋力测量基准）
+
+**用途**：NNUE/引擎改进不能只看自家夹具——需要外部对手才能说「困难档真的变强」。`D:\refs\rapfi`（dhbloo/rapfi 源码克隆）+ Networks 子模块（classical 模型）。
+
+- **构建（winlibs g++ `D:\mingw\mingw64\bin` + pip 装的 cmake 4.5.1）**：
+  `git submodule update --init Networks` + `git lfs pull` → 模型在 `Networks/classical/model220723.bin`；
+  `cmake -S Rapfi -B build1sse -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DNO_MULTI_THREADING=ON -DUSE_AVX2=OFF -DUSE_BMI2=OFF -DUSE_SSE=ON`。
+- **坑 1**：AVX2/BMI2 构建（默认选项）在 winlibs g++ 下**搜索必崩**（0xC0000005；BENCH 的 Search 段、TURN/BOARD 后第二次 think）——mix10nnue 内核的错误码生成。关掉 AVX2/BMI2（保留 SSE）即正常。
+- **坑 2**：缺配置崩 0xC0000094（除零）——模型 + `config.toml` 必须放 exe 同目录（config.toml 从 `Networks/config-example/gomocalc-classical220723.toml` 复制，binary_file 相对路径）。
+- **坑 3**：`INFO timeout_turn` 不能先于 `INFO timeout_match` 设（match=0 触发时间管理除零）；**BOARD 命令在此构建必崩，用 TURN x,y 交互流**；每手前 `YXHASHCLEAR` 清 TT 与本机每手新进程对齐。
+- **对局 harness**：`_dbg/rapfi_match.js`（`--games N --budget MS --tag NAME`）——本机 `gomoku_cli search --level 2` vs Rapfi，双方同每手预算、双方 TT 都不跨手、freestyle 规则、换先。Rapfi 执黑用 BEGIN，之后 TURN。
+- **败局分析**：`_dbg/analyze_games.js <tag> [真值预算ms] [暴跌阈值]`——逐手以古典 20s 深搜做事后真值，打印我方着法后的真值暴跌点。
+- **纪律**：A/B 与对局测量对 CPU 负载极度敏感（NNUE 2s 档同权重有负载 0:3+7D vs 安静 2:6+2D）——**任何计时机作业不得并行**。
+
 ## NNUE 默认启用协议（集成阶段硬规矩检查单，2026-11-24 增补；B 结论前暂缓）
 
 默认启用 NNUE（`wasmNnueEnableEmbedded` 在 initGame 后自动开启）前必须按序完成：
