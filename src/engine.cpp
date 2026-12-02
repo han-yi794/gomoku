@@ -1988,6 +1988,9 @@ SearchResult findBestMove(Board& board) {
 
             board.makeMove(rootCandidates[i].pos.x, rootCandidates[i].pos.y);
 
+            // 与 b4 深证同理：主 TT 残条目会让「对手应招复核」按父视角早剪——每个
+            // 候选复核前清一次，各候选的对手分支相互独立、也与主搜索互不污染。
+            clearSearchTables();
             SearchResult reply = findBestMove(board);
             board.undo();
             if (reply.bestX >= 0 && reply.bestScore < bestOpp) {
@@ -2077,6 +2080,13 @@ SearchResult findBestMove(Board& board) {
     // 闸门哲学与标注治理 L2（main_native.cpp）一致：自评乐观（>-300 万 = 引擎还没
     // 看见危险）+ 对手盘面有实质威胁结构（潜在威胁分达冲四级）；深搜 3/4 预算封顶
     // 20s（困难 20s → 单步至多 ~35s，UI「关键局面更久」已声明）。低预算档跳过。
+    #ifdef GOMOKU_B4_TRACE
+    if (!ctx().inPostScan && result.bestX >= 0) {
+        std::fprintf(stderr, "[b4-trace] raw=%lld threat=%lld CLOSED_FOUR=%d cands=%zu budget=%lld\n",
+                     (long long)bestRawScore, (long long)potentialThreatScore(board, rootOpponent),
+                     (int)CLOSED_FOUR, rootCandidates.size(), (long long)g_timeBudgetMs);
+    }
+#endif
     if (!ctx().inPostScan && result.bestX >= 0 && rootCandidates.size() >= 2 &&
         g_timeBudgetMs >= 8000 &&
         bestRawScore > -3000000 && bestRawScore < WIN_SCORE_FLOOR &&
@@ -2095,6 +2105,11 @@ SearchResult findBestMove(Board& board) {
             int64_t verifyBudget = g_timeBudgetMs * 3 / 4;
             if (verifyBudget > 20000) verifyBudget = 20000;
             g_timeBudgetMs = verifyBudget;
+            // 深证前清 TT：主搜索残条目会让验证搜索按父节点视角早剪，把对手的必胜
+            // 误判为无杀（实测 (11,9) 后 +9999751 的 7 手杀，独立 11.25s 搜索 7.1s
+            // 即证；引擎内复用主 TT 时漏证，清 TT 后当场拒选）。此时主搜索已收尾，
+            // 无任何后续依赖主 TT（幸存者探查只用威胁 TT）。
+            clearSearchTables();
             board.makeMove(result.bestX, result.bestY);          // 真落子：手番翻给对手
             const SearchResult r2 = findBestMove(board);          // 对手侧全引擎深搜
             board.undo();
