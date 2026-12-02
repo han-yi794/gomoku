@@ -172,6 +172,23 @@ int main(int argc, char** argv) {
     }
 
     // nnue-check：增量累加器差分测试（累加器 vs 全量提取，逐 push/pop 比对）
+    // qms-check：候选排序分融合扫描 vs 旧函数链的差分测试（仅插桩构建）
+#ifdef GOMOKU_QMS_CHECK
+    if (cmd == "qms-check") {
+        int games = 200;
+        int seed = 1;
+        for (int i = 2; i < argc; i++) {
+            const std::string a = argv[i];
+            if (a == "--games" && i + 1 < argc) games = std::atoi(argv[++i]);
+            else if (a == "--seed" && i + 1 < argc) seed = std::atoi(argv[++i]);
+            else { std::fprintf(stderr, "bad argument: %s\n", a.c_str()); return 1; }
+        }
+        const int mismatches = qmsVerify(games, seed);
+        std::printf("qms-check: games=%d seed=%d mismatches=%d\n", games, seed, mismatches);
+        return mismatches == 0 ? 0 : 2;
+    }
+#endif
+
     if (cmd == "nnue-check") {
         int moves = 200;
         int seed = 1;

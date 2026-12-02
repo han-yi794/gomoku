@@ -10,6 +10,10 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
+#ifdef GOMOKU_QMS_CHECK
+#include <random>
+#include <vector>
+#endif
 
 // ============= 全局状态 =============
 
@@ -768,22 +772,105 @@ static int64_t potentialThreatScore(Board& board, int player) {
     return score;
 }
 
-// 计算候选点的快速排序分数（ownBase/enemyBase 为本节点盘面的基准棋型分，见
-// patternScoreAfterPlace：它是与全盘扫描逐位一致的增量评估）
+// ============= 候选排序分的融合扫描（性能优化，2026-12-02） =============
+// quickMoveScore 原来对每个候选分别调用 createsFive/createsFour/createsOpenThree
+// ×(己/敌) + patternScoreAfterPlace ×(己/敌)——每次调用各自走一遍 (x,y) 的四条线，
+// 共约 18 遍。实测候选生成占搜索墙钟 33%（quickMoveScore 为主因）。这里把「穿点
+// 连段分析」一次算出（每色一遍四线扫描），再推导全部判别与棋型分。
+// 逐位一致性由 `qms-check`（随机局面差分比对）保证：融合版与旧函数链必须同分。
+
+// 一条线穿过 (x,y) 的连段信息：(x,y) 视为空，两端之外各有 backLen/fwdLen 个同色子
+struct LineRun {
+    int backLen = 0, fwdLen = 0;
+    bool backOpen = false, fwdOpen = false;
+};
+
+static inline LineRun scanLineRun(const Board& board, int x, int y, int d, int stone) {
+    LineRun r;
+    const int dx = DX[d], dy = DY[d];
+    int bx = x - dx, by = y - dy;
+    while (board.inBounds(bx, by) && board.get(bx, by) == stone) { r.backLen++; bx -= dx; by -= dy; }
+    int fx = x + dx, fy = y + dy;
+    while (board.inBounds(fx, fy) && board.get(fx, fy) == stone) { r.fwdLen++; fx += dx; fy += dy; }
+    r.backOpen = board.inBounds(bx, by) && board.get(bx, by) == EMPTY;
+    r.fwdOpen  = board.inBounds(fx, fy) && board.get(fx, fy) == EMPTY;
+    return r;
+}
+
+// 与 createsFour / createsOpenThree / patternScoreAfterPlace 逐位一致的融合版输入
+struct FusedTactics {
+    // createsFive 等价：任一连段 >= 5
+    bool five = false;
+    // createsFour 等价：-1=无 / 0=冲四(活四或跳活三) / 1=活四
+    int four = -1;
+    // createsOpenThree 等价：存在 count==3 且两端开放的方向
+    bool openThree = false;
+    // patternScoreAfterPlace 等价：放置 stone 后的全盘分
+    int64_t patternScore = 0;
+};
+
+static FusedTactics fusedTactics(const Board& board, int x, int y, int stone, const PatternBase& base) {
+    FusedTactics t;
+    int64_t preScore = 0, addScore = 0;
+    int preFour = 0, preOpen3 = 0, preClosed3 = 0;
+    int addFour = 0, addOpen3 = 0, addClosed3 = 0;
+    bool brokenThreeSeen = false;   // 跳活三≈冲四（createsFour 的 count==3 分支）
+    for (int d = 0; d < 4; d++) {
+        const LineRun r = scanLineRun(board, x, y, d, stone);
+        const int count = r.backLen + r.fwdLen + 1;
+        if (count >= 5) t.five = true;
+        if (count == 4 && r.backOpen && r.fwdOpen) { if (t.four < 1) t.four = 1; }
+        else if (count == 4 && (r.backOpen || r.fwdOpen)) { if (t.four < 0) t.four = 0; }
+        if (count == 3 && r.backOpen && r.fwdOpen) t.openThree = true;
+        // 跳活三检查（createsFour 的正向分支，逐位复刻）
+        if (count == 3 && !brokenThreeSeen) {
+            const int dx = DX[d], dy = DY[d];
+            // 正向：backLen 端外侧空格 + 再外一子（原 createsFour 的 ex=正向结束位）
+            if (r.fwdOpen) {
+                const int nx = x + (r.fwdLen + 2) * dx, ny = y + (r.fwdLen + 2) * dy;
+                if (board.inBounds(nx, ny) && board.get(nx, ny) == stone) {
+                    const int nx2x = nx + dx, nx2y = ny + dy;
+                    bool endOpen = board.inBounds(nx2x, nx2y) && board.get(nx2x, nx2y) == EMPTY;
+                    if (endOpen && r.backOpen) brokenThreeSeen = true;
+                }
+            }
+        }
+        // patternScoreAfterPlace 的同一遍数据（backLen/fwdLen + 远端开放）
+        if (r.backLen > 0)
+            addRunContribution(preScore, r.backLen, r.backOpen ? 2 : 1, preFour, preOpen3, preClosed3);
+        if (r.fwdLen > 0)
+            addRunContribution(preScore, r.fwdLen, r.fwdOpen ? 2 : 1, preFour, preOpen3, preClosed3);
+        const int openEnds = (r.backOpen ? 1 : 0) + (r.fwdOpen ? 1 : 0);
+        addRunContribution(addScore, count, openEnds, addFour, addOpen3, addClosed3);
+    }
+    if (brokenThreeSeen && t.four < 0) t.four = 0;
+    int64_t result = base.score + addScore - preScore;
+    result += tailThreatBonus(base.four + addFour - preFour,
+                              base.open3 + addOpen3 - preOpen3,
+                              base.closed3 + addClosed3 - preClosed3);
+    result -= tailThreatBonus(base.four, base.open3, base.closed3);
+    t.patternScore = result;
+    return t;
+}
+
+// 计算候选点的快速排序分数（ownBase/enemyBase 为本节点盘面的基准棋型分）。
+// 2026-12-02：改为融合扫描版（fusedTactics），与原函数链逐位同分（qms-check 验证）。
 static int64_t quickMoveScore(Board& board, int x, int y,
                               const PatternBase& ownBase, const PatternBase& enemyBase) {
     int player = board.getPlayer();
     int enemy = (player == BLACK) ? WHITE : BLACK;
-    
-    int64_t score = 0;
-    
+
+    // 己方先算：成五可立即返回，省掉对手全部扫描
+    const FusedTactics own = fusedTactics(board, x, y, player, ownBase);
+
     // 1. 己方立即成五
-    if (createsFive(board, x, y, player)) {
+    if (own.five) {
         return 50000000;
     }
-    
+
     // 2. 挡对方立即成五
-    if (createsFive(board, x, y, enemy)) {
+    const FusedTactics en = fusedTactics(board, x, y, enemy, enemyBase);
+    if (en.five) {
         return 45000000;
     }
 
@@ -792,44 +879,132 @@ static int64_t quickMoveScore(Board& board, int x, int y,
     }
 
     // 3. 己方成活四
-    int ownFour = createsFour(board, x, y, player);
-    if (ownFour == 1) return 30000000;  // 活四
-    if (ownFour == 0) return 15000000;  // 冲四
-    
+    if (own.four == 1) return 30000000;  // 活四
+    if (own.four == 0) return 15000000;  // 冲四（含跳活三）
+
     // 4. 挡对方活四
-    int enemyFour = createsFour(board, x, y, enemy);
-    if (enemyFour == 1) return 25000000;
-    if (enemyFour == 0) return 12000000;
-    
+    if (en.four == 1) return 25000000;
+    if (en.four == 0) return 12000000;
+
+    int64_t score = 0;
+
     // 5. 己方成活三
-    if (createsOpenThree(board, x, y, player)) {
+    if (own.openThree) {
         score += 8000000;
     }
-    
+
     // 6. 挡对方活三
-    if (createsOpenThree(board, x, y, enemy)) {
+    if (en.openThree) {
         score += 6000000;
     }
 
-    // 7. 中心加权 + 棋型评分
+    // 7. 中心加权
     int cx = BOARD_SIZE / 2;
     int cy = BOARD_SIZE / 2;
     int dist = std::max(std::abs(x - cx), std::abs(y - cy));
     score += std::max(0, 100 - dist * 16) * 10;  // 中心分
-    
-    // 8. 简单棋型评分（评估该点周围的棋型）——增量版：基准分按节点算一次，
-    //    这里只修正穿过 (x,y) 的四条线；与原「临时放子 + 全盘扫描」逐位一致。
-    int64_t newOwnScore = patternScoreAfterPlace(board, x, y, player, ownBase);
-    int64_t newEnemyScore = patternScoreAfterPlace(board, x, y, enemy, enemyBase);
-    
-    score += (newOwnScore - (int64_t)(newEnemyScore * 1.0)) / 100;  // 缩放
-    
+
+    // 8. 棋型评分（增量：基准分按节点算一次，只修正穿过 (x,y) 的四条线）
+    score += (own.patternScore - (int64_t)(en.patternScore * 1.0)) / 100;  // 缩放
+
     return score;
 }
 
+#ifdef GOMOKU_QMS_CHECK
+// 差分测试参考实现（与融合版逐位比对）：保留原函数链，仅在插桩构建里使用。
+static int64_t quickMoveScoreLegacy(Board& board, int x, int y,
+                                    const PatternBase& ownBase, const PatternBase& enemyBase) {
+    int player = board.getPlayer();
+    int enemy = (player == BLACK) ? WHITE : BLACK;
+
+    int64_t score = 0;
+    if (createsFive(board, x, y, player)) return 50000000;
+    if (createsFive(board, x, y, enemy)) return 45000000;
+    if (isCrossThreatIntersection(board, x, y, enemy)) return CROSS_THREAT_BONUS;
+    int ownFour = createsFour(board, x, y, player);
+    if (ownFour == 1) return 30000000;
+    if (ownFour == 0) return 15000000;
+    int enemyFour = createsFour(board, x, y, enemy);
+    if (enemyFour == 1) return 25000000;
+    if (enemyFour == 0) return 12000000;
+    if (createsOpenThree(board, x, y, player)) score += 8000000;
+    if (createsOpenThree(board, x, y, enemy)) score += 6000000;
+    int cx = BOARD_SIZE / 2, cy = BOARD_SIZE / 2;
+    int dist = std::max(std::abs(x - cx), std::abs(y - cy));
+    score += std::max(0, 100 - dist * 16) * 10;
+    int64_t newOwnScore = patternScoreAfterPlace(board, x, y, player, ownBase);
+    int64_t newEnemyScore = patternScoreAfterPlace(board, x, y, enemy, enemyBase);
+    score += (newOwnScore - (int64_t)(newEnemyScore * 1.0)) / 100;
+    return score;
+}
+
+// qms-check：随机局面下逐候选比对融合版与旧函数链（0 = 逐位一致）
+int qmsVerify(int games, int seed) {
+    std::mt19937 rng((unsigned)seed * 747796405u + 2891336453u);
+    int mismatches = 0;
+    for (int g = 0; g < games; g++) {
+        Board board;
+        board.reset();
+        const int plies = 8 + (int)(rng() % 40);
+        for (int p = 0; p < plies; p++) {
+            // 随机合法手：邻域内空点
+            std::vector<std::pair<int, int>> cells;
+            for (int y = 0; y < BOARD_SIZE; y++)
+                for (int x = 0; x < BOARD_SIZE; x++) {
+                    if (board.get(x, y) != EMPTY) continue;
+                    for (int dy = -2; dy <= 2 && cells.size() < 64; dy++)
+                        for (int dx = -2; dx <= 2; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            int nx = x + dx, ny = y + dy;
+                            if (board.inBounds(nx, ny) && board.get(nx, ny) != EMPTY) { cells.emplace_back(x, y); dx = 99; break; }
+                        }
+                }
+            if (cells.empty()) break;
+            const auto& c = cells[rng() % cells.size()];
+            board.makeMove(c.first, c.second);
+        }
+        // 逐空点比对
+        for (int y = 0; y < BOARD_SIZE; y++)
+            for (int x = 0; x < BOARD_SIZE; x++) {
+                if (board.get(x, y) != EMPTY) continue;
+                int player = board.getPlayer();
+                PatternBase ownBase, enemyBase;
+                ownBase.score = evaluatePatterns(board, player, &ownBase.four, &ownBase.open3, &ownBase.closed3);
+                enemyBase.score = evaluatePatterns(board, player == BLACK ? WHITE : BLACK, &enemyBase.four, &enemyBase.open3, &enemyBase.closed3);
+                const int64_t a = quickMoveScoreLegacy(board, x, y, ownBase, enemyBase);
+                const int64_t b = quickMoveScore(board, x, y, ownBase, enemyBase);
+                if (a != b) {
+                    if (mismatches < 8)
+                        std::fprintf(stderr, "[qms-check] (%d,%d) game %d: legacy=%lld fused=%lld\n", x, y, g, (long long)a, (long long)b);
+                    mismatches++;
+                }
+            }
+    }
+    return mismatches;
+}
+#endif
+
 // ============= 候选点生成 =============
 
+#ifdef GOMOKU_PROF_GEN
+static std::atomic<int64_t> g_profGenNs{0};
+static std::atomic<int64_t> g_profGenCalls{0};
+static std::atomic<int64_t> g_profGenCands{0};
+static std::atomic<int64_t> g_profScanNs{0};
+static std::atomic<int64_t> g_profSortNs{0};
+#endif
+
 std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoot) {
+#ifdef GOMOKU_PROF_GEN
+    const auto profT0 = std::chrono::steady_clock::now();
+    struct ProfGuard {
+        const std::chrono::steady_clock::time_point t0;
+        ~ProfGuard() {
+            g_profGenNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            g_profGenCalls++;
+        }
+    } profGuard{profT0};
+#endif
     std::vector<Move> candidates;
     candidates.reserve(64);
     
@@ -852,8 +1027,7 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
     for (int y = 0; y < BOARD_SIZE; y++) {
         for (int x = 0; x < BOARD_SIZE; x++) {
             if (board.get(x, y) != EMPTY) continue;
-            
-            // 检查是否在已有棋子的半径 NEIGHBOR_RADIUS 内
+// 检查是否在已有棋子的半径 NEIGHBOR_RADIUS 内
             bool nearStone = false;
             for (int dy = -NEIGHBOR_RADIUS; dy <= NEIGHBOR_RADIUS && !nearStone; dy++) {
                 for (int dx = -NEIGHBOR_RADIUS; dx <= NEIGHBOR_RADIUS && !nearStone; dx++) {
@@ -876,15 +1050,24 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
     }
     
     // 2. 排序（按分数降序）
+#ifdef GOMOKU_PROF_GEN
+    const auto profSortT0 = std::chrono::steady_clock::now();
+#endif
     std::stable_sort(candidates.begin(), candidates.end(),
         [](const Move& a, const Move& b) {
             return a.score > b.score;
         });
+#ifdef GOMOKU_PROF_GEN
+    g_profSortNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - profSortT0).count();
+#endif
 
     // 3. 截取 top N
     if (candidates.size() > maxCandidates) {
         candidates.resize(maxCandidates);
     }
+#ifdef GOMOKU_PROF_GEN
+    g_profGenCands += (int64_t)candidates.size();
+#endif
 
     return candidates;
 }
@@ -2168,6 +2351,16 @@ SearchResult findBestMove(Board& board) {
     result.timedOut = ctx().timedOut;
     
     // 存储到全局变量
+#ifdef GOMOKU_PROF_GEN
+    if (!ctx().inPostScan) {
+        const int64_t genMs = g_profGenNs.load() / 1000000;
+        const int64_t sortMs = g_profSortNs.load() / 1000000;
+        std::fprintf(stderr, "[prof] genCalls=%lld genMs=%lld sortMs=%lld scanScoreMs=%lld genCands=%lld nodes=%lld wallMs=%lld\n",
+                     (long long)g_profGenCalls.load(), (long long)genMs, (long long)sortMs,
+                     (long long)(genMs - sortMs), (long long)g_profGenCands.load(),
+                     (long long)ctx().nodesVisited, (long long)result.elapsedMs);
+    }
+#endif
     ctx().lastSearchDepth = result.searchDepth;
     ctx().lastSearchNodes = result.nodesVisited;
     ctx().lastSearchTimeMs = result.elapsedMs;

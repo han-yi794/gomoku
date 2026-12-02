@@ -164,6 +164,11 @@ int64_t evaluatePatterns(const Board& board, int player, int* outFour = nullptr,
 // 完整评估（当前视角的分数）
 int64_t evaluatePosition(const Board& board);
 
+#ifdef GOMOKU_QMS_CHECK
+// 候选排序分融合版 vs 旧函数链的逐位差分测试（0 = 一致）
+int qmsVerify(int games, int seed);
+#endif
+
 // ============= 候选点生成 =============
 
 std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoot = false);
