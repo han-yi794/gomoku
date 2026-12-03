@@ -1065,6 +1065,27 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
     if (candidates.size() > maxCandidates) {
         candidates.resize(maxCandidates);
     }
+
+    // 3b. 威胁收缩（2026-12-03）：存在四/五级强制手时，只保留「强制手 + 前几条
+    // 安静手」。quickMoveScore 档位：己方五 5000 万 > 挡对方五 4500 万 > 己方活四
+    // 3000 万 > 挡对方活四 2500 万 > 己方冲四 1500 万 > 挡对方冲四 1200 万。低于
+    // 「挡对方冲四」档的手在强制结构下大多无效，但**不能全部剪掉**：全证败的判定
+    // 需要每个候选的 subtree 都能给出 mate 分，安静手常是证败线的组成部分
+    // （实测全剪时 n15/n17 掉出败带）。保留 FORCING_KEEP_QUIET 条最佳安静手作为
+    // 证败线宽度；根节点不收缩（留给 b1-B 杀距与 b3/b4 核杀层）。
+    constexpr int64_t FORCING_FLOOR = 12000000;   // 挡对方冲四档
+    constexpr size_t FORCING_KEEP_QUIET = 8;
+    if (!isRoot && !candidates.empty() && candidates[0].score >= FORCING_FLOOR) {
+        size_t keep = 0;
+        int quietKept = 0;
+        while (keep < candidates.size()) {
+            if (candidates[keep].score >= FORCING_FLOOR) { keep++; continue; }
+            if (quietKept >= FORCING_KEEP_QUIET) break;
+            quietKept++;
+            keep++;
+        }
+        candidates.resize(keep);
+    }
 #ifdef GOMOKU_PROF_GEN
     g_profGenCands += (int64_t)candidates.size();
 #endif
