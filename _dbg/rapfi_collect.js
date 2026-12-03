@@ -1,0 +1,119 @@
+// _dbg/rapfi_collect.js - Rapfi 自我对播 + 标签采集（正式 NNUE 蒸馏数据）
+// 用法: node _dbg/rapfi_collect.js <worker名> <局数> <每手预算ms>
+// 对局双方都由 Rapfi 走（强对局覆盖）；每手 = 一次 Rapfi 搜索（其 eval 即标签）
+// + 一次本机 CLI feat（我方 62 特征）。输出 native/nnue/dump_rapfi_<worker>.txt。
+// 注释行记录谱序；数据行 = label TAB 62特征。
+const { spawn } = require('child_process');
+const { execSync } = require('child_process');
+const fs = require('fs');
+
+const WORKER = process.argv[2] || 'w0';
+const GAMES = Number(process.argv[3] || 10);
+const BUDGET = Number(process.argv[4] || 800);
+const CLI = 'D:/gomoku/native/gomoku_cli.exe';
+const OUT = `D:/gomoku/native/nnue/dump_rapfi_${WORKER}.txt`;
+const SIZE = 15;
+
+const proc = spawn('D:/refs/rapfi/build1sse/pbrain-rapfi.exe', [], {
+  cwd: 'D:/refs/rapfi/build1sse',
+  env: { ...process.env, PATH: 'D:/mingw/mingw64/bin;' + (process.env.PATH || '') },
+});
+let buf = '';
+let ebuf = '';
+let waiter = null;
+proc.stdout.on('data', (d) => { buf += d.toString(); onBuf(); });
+proc.stderr.on('data', (d) => { ebuf += d.toString(); onBuf(); });
+function onBuf() {
+  if (!waiter) return;
+  const mv = buf.match(/^(\d+),(\d+)\s*$/m);
+  if (mv) {
+    const evs = [...buf.matchAll(/Eval\s+([+-]?(?:M)?\d+(?:\.\d+)?)/g)];
+    const w = waiter; waiter = null;
+    w({ move: [Number(mv[1]), Number(mv[2])], eval: evs.length ? evs[evs.length - 1][1] : null, buf });
+    buf = '';
+  }
+}
+proc.on('exit', (c) => { console.error(`[rapfi exited ${c}] stdout=${JSON.stringify(buf.slice(-200))} stderr=${JSON.stringify(ebuf.slice(-200))}`); process.exit(1); });
+
+function rapfiThink(cmd, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    buf = ''; ebuf = '';
+    waiter = resolve;
+    proc.stdin.write(cmd);
+    setTimeout(() => { if (waiter) { waiter = null; reject(new Error('rapfi timeout: ' + buf.slice(-150) + ' | ' + ebuf.slice(-150))); } }, timeoutMs);
+  });
+}
+
+function mapLabel(v) {
+  const mate = v.match(/^([+-]?)M(\d+)$/);
+  if (mate) { const k = Number(mate[2]); return (mate[1] === '-' ? -1 : 1) * (9999999 - k * 8); }
+  const x = Number(v);
+  if (Number.isFinite(x)) return x * 300;
+  return null;
+}
+function ourFeats(history) {
+  const cmd = history.map((m) => `${m[0]},${m[1]}`).join(' ');
+  const out = execSync(`"${CLI}" feat ${cmd}`, { encoding: 'utf8' });
+  const m = out.match(/feat:(.*)/);
+  if (!m) throw new Error('feat parse failed');
+  return m[1].trim();
+}
+function fiveRow(board, x, y, c) {
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+    let n = 1;
+    for (let i = 1; i < 5; i++) { const nx = x + dx * i, ny = y + dy * i; if (nx < 0 || ny < 0 || nx >= SIZE || ny >= SIZE || board[ny * SIZE + nx] !== c) break; n++; }
+    for (let i = 1; i < 5; i++) { const nx = x - dx * i, ny = y - dy * i; if (nx < 0 || ny < 0 || ny >= SIZE || nx >= SIZE || board[ny * SIZE + nx] !== c) break; n++; }
+    if (n >= 5) return true;
+  }
+  return false;
+}
+
+async function main() {
+  await new Promise((r) => setTimeout(r, 400));
+  proc.stdin.write('START 15\n');
+  proc.stdin.write('INFO rule 0\n');
+  proc.stdin.write('INFO timeout_match 86400000\n');
+  proc.stdin.write(`INFO timeout_turn ${BUDGET}\n`);
+  proc.stdin.write('INFO max_memory 268435456\n');
+  await new Promise((r) => setTimeout(r, 800));
+
+  const out = fs.createWriteStream(OUT, { flags: 'a' });
+  let totalLines = 0, games = 0;
+  for (let g = 0; g < GAMES; g++) {
+    const board = new Array(SIZE * SIZE).fill(0);
+    const history = [];
+    let result = null;
+    let guard = 0;
+    while (!result && guard++ < 250) {
+      const color = history.length % 2 === 0 ? 1 : 2;
+      // 全量 BOARD 设局（单进程自我对播不能靠 TURN——那会把己方着法回发成非法坐标）
+      let cmd = 'BOARD\n';
+      for (const [x, y] of history) cmd += `${x},${y},${history.indexOf([x, y]) % 2 === 0 ? 1 : 2}\n`;
+      // 上面 indexOf 对重复元素不稳——直接按序生成
+      cmd = 'BOARD\n';
+      history.forEach(([x, y], i) => { cmd += `${x},${y},${i % 2 === 0 ? 1 : 2}\n`; });
+      cmd += 'DONE\n';
+      const r = await rapfiThink(cmd, BUDGET + 25000);
+      // 标签：该局面（行棋方视角）的 Rapfi 评估
+      const label = r.eval !== null ? mapLabel(r.eval) : null;
+      if (label !== null) {
+        try {
+          const feats = ourFeats(history);
+          out.write(`${label}\t${feats.split(/\s+/).join(' ')}\n`);
+          totalLines++;
+        } catch (e) { /* feat 失败跳过该手 */ }
+      }
+      history.push(r.move);
+      board[r.move[1] * SIZE + r.move[0]] = color;
+      if (fiveRow(board, r.move[0], r.move[1], color)) result = color;
+      if (history.length % 20 === 0) console.log(`  ${WORKER} game ${g + 1}: ply ${history.length}, lines=${totalLines}`);
+    }
+    games++;
+    if (games % 5 === 0) console.log(`  ${WORKER}: ${games}/${GAMES} games, lines=${totalLines}`);
+  }
+  out.end();
+  proc.stdin.write('END\n');
+  setTimeout(() => proc.kill(), 500);
+  console.log(`=== collect ${WORKER}: games=${games} lines=${totalLines} -> ${OUT} ===`);
+}
+main().catch((e) => { console.error('FATAL', e.message); process.exit(1); });

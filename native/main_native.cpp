@@ -408,6 +408,24 @@ int main(int argc, char** argv) {
         threads = std::atoi(argv[2]);
     }
 
+    // feat：输出局面的 62 维 NNUE 特征（标签采集用；与 extractFeatures 逐位一致）
+    if (cmd == "feat") {
+        Board board;
+        board.reset();
+        for (const auto& m : moves) {
+            if (!board.makeMove(m.first, m.second)) {
+                std::fprintf(stderr, "illegal move (%d,%d)\n", m.first, m.second);
+                return 1;
+            }
+        }
+        int feats[Nnue::FEATURE_DIM];
+        Nnue::extractFeatures(board, feats);
+        std::printf("feat:");
+        for (int i = 0; i < Nnue::FEATURE_DIM; i++) std::printf(" %d", feats[i]);
+        std::printf("\n");
+        return 0;
+    }
+
     // eval：静态评估对照（古典 evaluatePosition vs NNUE 原始分，同行棋方视角）
     // 评估轴测量工具：不经过搜索直接比较两套评估对同一局面的给分。
     // 注意：evaluatePosition 是统一入口，NNUE 开启时会走累加器路径（读到未 reset 的
