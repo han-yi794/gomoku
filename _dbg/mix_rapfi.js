@@ -26,6 +26,17 @@ const deep10s = loadSome([nn + 'dump_v6deep.txt', 'D:/gomoku/_dbg/v6deep_more.tx
 const rapfi = loadSome([nn + 'dump_rapfi_a.txt', nn + 'dump_rapfi_b.txt', nn + 'dump_rapfi_c.txt',
                         'D:/gomoku/_dbg/dump_rapfi_probe.txt'], 'rapfi-teacher');
 
-const out = [...shallow, ...mid, ...deep3s, ...deep10s, ...rapfi, ...rapfi, ...rapfi];
+// 去重：worker 重启会重打已标局面，按特征串去重（保留首次出现的标签）
+const seenFeat = new Set();
+const uniqRapfi = [];
+for (const line of rapfi) {
+  const tab = line.indexOf('\t');
+  if (tab < 0) continue;
+  const feats = line.slice(tab + 1);
+  if (seenFeat.has(feats)) continue;
+  seenFeat.add(feats);
+  uniqRapfi.push(line);
+}
+const out = [...shallow, ...mid, ...deep3s, ...deep10s, ...uniqRapfi, ...uniqRapfi, ...uniqRapfi];
 fs.writeFileSync('D:/gomoku/_dbg/mix_v8.txt', out.join('\n') + '\n');
-console.log(`mix_v8: shallow=${shallow.length} mid=${mid.length} 3s=${deep3s.length} 10s=${deep10s.length} rapfi=${rapfi.length}x3 total=${out.length}`);
+console.log(`mix_v8: shallow=${shallow.length} mid=${mid.length} 3s=${deep3s.length} 10s=${deep10s.length} rapfi=${rapfi.length}->${uniqRapfi.length}x3 total=${out.length}`);

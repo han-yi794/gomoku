@@ -79,9 +79,29 @@ async function main() {
 
   const out = fs.createWriteStream(OUT, { flags: 'a' });
   let totalLines = 0, games = 0;
+  const rng = require('crypto');
   for (let g = 0; g < GAMES; g++) {
     const board = new Array(SIZE * SIZE).fill(0);
     const history = [];
+    // 随机开局前缀（3-5 手）：打破 Rapfi 确定性——否则每局同形、看门狗重启后
+    // 重放的还是同一批局面（实测去重率 5:1）。前缀局面不标标签。
+    const prefixLen = 3 + (rng.randomInt(3));
+    for (let pi = 0; pi < prefixLen; pi++) {
+      const cells = [];
+      for (let y = 4; y <= 10; y++) for (let x = 4; x <= 10; x++) {
+        if (board[y * SIZE + x] !== 0) continue;
+        let near = false;
+        for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < SIZE && ny < SIZE && board[ny * SIZE + nx] !== 0) near = true;
+        }
+        if (near || pi === 0) cells.push([x, y]);
+      }
+      const c = cells[rng.randomInt(cells.length)];
+      history.push(c);
+      board[c[1] * SIZE + c[0]] = pi % 2 === 0 ? 1 : 2;
+    }
     let result = null;
     let guard = 0;
     while (!result && guard++ < 250) {
