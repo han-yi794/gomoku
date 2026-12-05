@@ -2322,8 +2322,15 @@ SearchResult findBestMove(Board& board) {
             g_timeBudgetMs = savedBudget;
             ctx().nodesVisited = savedNodes;
             ctx().timedOut = savedTimedOut;
-            // 证杀判别：mate 分恒 > WIN_THRESHOLD-1000（古典评估被 clamp 在下方）
-            if (r2.bestX >= 0 && r2.bestScore > WIN_THRESHOLD - 1000) deepKilled = true;
+            // 证杀/证劣判别：
+            //   mate 分恒 > WIN_THRESHOLD-1000（古典评估被 clamp 在下方，证杀即拒）；
+            //   另加「证劣」：对手侧全引擎深证（15s 级、友窗口全宽）给出 >300 万的
+            //   明显占优，而主搜（部分深度、窄窗口分布式）认为不输（>-300 万，与
+            //   b4 触发条件同源）——两条搜索结论相差 >600 万时信任深证。m13 实测：
+            //   d11 主搜选 (10,8) 自评 -7 万，对手侧深证黑 +909 万 → 拒选，幸存者
+            //   路径改选 (6,4)（真值 +370 万，对手侧核验同样不拒）。
+            constexpr int64_t VERIFY_CLEAR_WIN = 3000000;
+            if (r2.bestX >= 0 && r2.bestScore > VERIFY_CLEAR_WIN) deepKilled = true;
         }
         if (deepKilled) {
             // 幸存者路径与 b3 同：最近一次完整迭代的原始分降序，取第一个探针查不到杀的
