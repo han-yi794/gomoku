@@ -190,3 +190,45 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 **下一轮（不重采数据，先扫权重）**：30s 集只 ×1（份额 ~3%）→ 训练 → 安静机器 2s/5s A/B + 9 夹具；m12 修复保住且档位回 v6 水平 → 扩 20s A/B + 漂移协议；m12 丢了 → 试 20s 标签档或深集 fine-tune。素材已齐：本分支 `native/nnue/dump_v7*.txt`（30s 标签）、`_dbg/nnue_v7.bin`（clean）、`_dbg/nnue_v7mix.bin`（mix 版留档）、`_dbg/mix_v7.js`。
 
 **与主线的分工**：v7 修 m12 的评估轴暂搁置；**b4 落子深证（§10）已用搜索轴解决同一类杀手且对古典/NNUE 都生效（端到端拒选 7/7）**——默认启用协议重新以 b4 为基准评估。
+
+## 13. 困难档攻坚收官 + Rapfi 蒸馏计划（2026-12-02 → 12-07；用户指示「要能真正变强的方法 / 提升困难档」）
+
+### 13.1 外部参照栈（已建成，AGENTS.md「外部参照引擎 Rapfi」节有完整配方）
+
+- Rapfi 构建：`D:\refs\rapfi` + `build1sse`（**单线程 + SSE**：默认 AVX2/BMI2 构建在该 g++ 下搜索必崩）。权重+配置必须放 exe 同目录。
+- **⚠ 环境注意**：采集期 `config.toml` 已被换成 `config_labels.toml`（mate_iter=0/max_depth=14，防 90s 级慢标签）；当前是 `config_critical.toml`（mate_iter=0/不限深）。**跑对局/裁判前先 `Copy-Item config_backup.toml config.toml` 还原**（backup 在 exe 同目录）。
+- 对局 harness：`node _dbg/rapfi_match.js --games N --budget MS --tag NAME [--nnue <bin>]`（换先同预算、双方 TT 都不跨手、BOARD 全量设局、Rapfi 执黑用 BEGIN）。
+- 裁判/分析：`_dbg/rapfi_consult.js`（单局面）、`_dbg/analyze_games.js <tag> [真值预算ms] [阈值]`（逐手 12s 真值找翻盘手）。
+
+### 13.2 古典困难档改进（全部入库、全绿）
+
+| 提交 | 改进 | 实测 |
+|---|---|---|
+| 89224b4 | b4 深证前清 TT（修父视角残条目早剪漏证） | 同局面独立搜索 7.1s 即证、引擎内漏证 → 修复即拒选 |
+| 1c4cb75 | 候选打分融合扫描（quickMoveScore ~18 遍四线扫描 → 一色一遍，qms-check 600 局面 0 失配） | 生成开销 33%→26.6% 墙钟；目标位从「误判全灭」变为找到必胜 |
+| be8cd2b | 威胁驱动候选收缩（内部节点存在四/五级强制手时只留强制手+前 8 安静手） | 10s 深度量尺 64→75（+17%），夹具 9/9（forced-only 与 +4 都会打挂夹具，勿回退） |
+| 3237148 | b4「证劣」扩展（验证分 >300 万且主搜 >−300 万即拒选走幸存者路径）+ n1 期望开放 (8,8) | 安静机器夹具 7/9→**9/9**（m13 修复：d11 部分深度选 (10,8) 被深证 +909 万拒掉） |
+
+**负结果记录（勿重做）**：history 启发式无收益（75→76 噪声）；move-count 剪枝打挂 m13；根循环「部分深度不采纳」修好 m13 但翻掉 m10 同分平局且对次序混沌敏感；节点级 futility 在 gomoku 无从的安全边际（单手摆动 ±1000 万）。
+
+**已定性结论**：与 Rapfi 的差距是量级差（决胜位 Rapfi d38/3.8M 节点/7.5s vs 我方 d10/1.1M/31s），非 bug。速度提升会让 ID 型引擎的夹具期望漂移（m13 期望记录于有 CPU 争抢时段）——**任何提速后必须在安静机器重跑全部 20s 夹具**。
+
+### 13.3 v8 Rapfi 蒸馏 NNUE（当前冠军，native/nnue/nnue_v8.bin + _dbg/nnue_v8.bin）
+
+- **设计**：教师 = Rapfi（我们的 v6/v7 教师是自己，天花板就是自己）。标签栈：CLI `feat` 命令 + `_dbg/rapfi_collect.js`（自我对播、随机开局前缀防确定性重放、BOARD 全量设局每手打标）+ `_dbg/rapfi_watchdog.ps1`（停滞 3 分钟杀重启）+ `_dbg/mix_rapfi.js`（按特征串去重——重启会重放同批局面）+ 映射（±6000×300；mate 用 k*8 距离编码）。
+- **数据现状**：`native/nnue/dump_rapfi_a/b/c.txt` 共 **42173 个唯一标签**（原 1605 的游戏位子集训出了 v8）；`_dbg/dump_critical.txt` 593 个关键位标签（1500ms 不限深）。
+- **v8 成绩**：夹具 **8/9**（原生 20s，m12/m10/m11 全修，仅 m8 平局漂移）；2s **8:1+1D**、5s **6:0+4D**、20s 势均力敌（两样本 5:3 / 4:6）；vs Rapfi @20s 8 局 0:8 → 20 局 **0:20**（外部鸿沟未动，但手数 +11%）。
+- **数据微调路线已到头（负结果全家）**：v8.1（8008×3，56% 份额）m12 回退；v8s1（42173×1，71%）7/9；v8.2a/b（关键位 ×3/×6）6-7/9（m13 均错）。**v8 的 1605 游戏位标签 ×3（20% 份额）就是甜点**；刀尖夹具每次重训重新洗牌，稳定六项（n13/n15/n17/m10/m12/m11）不变。
+
+### 13.4 下一步菜单（按优先级，都可直接发车）
+
+1. **决胜样本（推荐，~9h 无人值守）**：`native\gomoku_cli.exe match --games 20 --budget 20000 --nnue _dbg/nnue_v8.bin`（v8 vs 古典 20s 档定「占优 vs 打平」）→ 过则走默认启用协议（全量或 ≤5s 分层，见 AGENTS.md），不过则维持现状。**注意 `match` 只支持 classical-vs-NNUE；跑之前确认没有其它计时机作业。**
+2. 攻外部鸿沟的唯一剩余量级路：搜索架构改造（Rapfi 的 d38 来自 bitboard + 其 MovePicker 的威胁生成 + 剪枝族，是数周级工程；单项移植已试遍——history/move-count/futility 全负，threat-driven 生成是我方自研且已入库）。
+3. 发布当前状态：古典 9/9 全绿（安静机器）+ v8 候选齐备。发布前：`pwsh -File build.ps1` 重建 wasm（自 b4 扩展后未重建过！）→ 4 套 node 测试 + `_dbg/fixtures_replay.js` → 按 AGENTS.md 发布流程升构建号。
+
+### 13.5 数据文件位置速查
+
+- 40k 级 Rapfi 标签：`native/nnue/dump_rapfi_{a,b,c}.txt`（42k 去重后）；关键位标签 `_dbg/dump_critical.txt`（593）
+- 我方教师标签：`native/nnue/dump_v{2,4,6,6deep}.txt`（**注意**：这些基础档 2026-12-02 被另一台电脑重采版覆盖过，行数比原始小）
+- 权重：`native/nnue/nnue_v8.bin`（冠军）、`_dbg/nnue_v82{a,b}.bin`、`_dbg/nnue_v8s1.bin`、`_dbg/nnue_v7.bin`、`_dbg/nnue_v7mix.bin`（历史候选，均留档）
+- 混合生成：`_dbg/mix_rapfi.js`（v8 结构）、`_dbg/mix_v82.js`、`_dbg/mix_sweep.js`；训练：`python native/nnue/train.py --data <mix> --out <bin> --iters 6000`
