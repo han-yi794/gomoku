@@ -21,6 +21,13 @@ void initGame() {
     setDifficulty(g_currentDifficulty);
     resetStats();
     clearSearchTables();   // 新开一局：清空置换表，上一局的残留不得影响本局
+#ifdef GOMOKU_WITH_NNUE
+    // NNUE 默认启用（2026-12-08 用户拍板：全档位默认开；内嵌 v8 蒸馏权重）。
+    // 三档趋势门已过（2s 8:1、5s 6:0、20s 23 局 13:6+4D），夹具 NNUE 路径 8/9。
+    // 加载失败时静默保持古典路径（编译期不含权重时同样走古典）。
+    if (!Nnue::nnueLoaded()) (void)Nnue::nnueLoadEmbedded();
+    Nnue::nnueSetEnabled(Nnue::nnueLoaded());
+#endif
     printf("Game initialized\n");
 }
 
@@ -206,7 +213,7 @@ int wasmNnueAvailable() {
 #endif
 }
 
-// 加载内嵌权重并开启/关闭网络评估（默认关；开启后 evaluatePosition 走网络）
+// 加载内嵌权重并开启网络评估（initGame 已默认开启；本函数供显式重开/研究用）
 EMSCRIPTEN_KEEPALIVE
 int wasmNnueEnableEmbedded() {
 #ifdef GOMOKU_WITH_NNUE
