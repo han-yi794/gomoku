@@ -40,6 +40,8 @@
 6. 核对线上：逐字节对照（`curl.exe -sS -o NUL -w "%{http_code} %{size_download}"`）+ 真浏览器冒烟（build 号、字体、落子、控制台 0 错）
    - 注意：部署切换窗口内 CDN（Fastly）可能残留旧 404/503（响应头 `Age` 可辨）——**下一次部署或缓存过期自愈**，不要据此误判仓库内容（用 `git cat-file -s` 或 `raw.githubusercontent.com` 核对）。
 
+**发布记录 20261210a（2026-12-10，NNUE 全档位默认启用首版）**：分支 handoff/nnue-v7，Pages 构建 built、gomoku.js 线上逐字节 SHA256 一致（2C5BBBB53DC1…）。产物双靶注意：build/gomoku.js（node 测试靶，~10KB）与 docs/gomoku.js（浏览器/单文件靶，~93KB）**不是同一文件**——4 套测试跑前者，发布的是后者；后者已用 _dbg/smoke_docs.js 冒烟（默认 NNUE 开启、着法正常、与古典路径分异）。随包：dist/ 便携 zip。内容 = 古典优化全套（b4 TT 修复/融合扫描/威胁收缩/b4 证劣扩展，安静机器夹具 9/9）+ v8 蒸馏 NNUE 默认开。
+
 ## 构建号
 
 格式 `YYYYMMDD<字母>`（如 `20261114b`）。修改时同步：`index.html` 的 `window.__GOMOKU_BUILD__` 与 `<script src="build/gomoku.js?v=...">`；发布时再同步 `docs/` 与两个子版本页。
