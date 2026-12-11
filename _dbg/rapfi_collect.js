@@ -33,7 +33,13 @@ function onBuf() {
     buf = '';
   }
 }
-proc.on('exit', (c) => { console.error(`[rapfi exited ${c}] stdout=${JSON.stringify(buf.slice(-200))} stderr=${JSON.stringify(ebuf.slice(-200))}`); process.exit(1); });
+proc.on('exit', (c) => {
+    // c===0/null = END 后的正常退出（含 CI 跑完 N 局的正常路径），不是错误
+    if (c !== 0 && c !== null) {
+        console.error(`[rapfi exited ${c}] stdout=${JSON.stringify(buf.slice(-200))} stderr=${JSON.stringify(ebuf.slice(-200))}`);
+        process.exit(1);
+    }
+});
 
 function rapfiThink(cmd, timeoutMs) {
   return new Promise((resolve, reject) => {
