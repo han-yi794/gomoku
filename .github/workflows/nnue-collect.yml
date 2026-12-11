@@ -1,0 +1,114 @@
+name: nnue-collect
+
+# Rapfi 教师标签采集（CI 版）：N 个 worker 并行，Rapfi 自我对播，每手深搜打标。
+# 与本地 _dbg/rapfi_collect.js 同参数结构；路径在 CI 里用 sed 重定向。
+on:
+  workflow_dispatch:
+    inputs:
+      workers:
+        description: '并行 worker 数（1-8）'
+        required: false
+        default: '3'
+      games_per_worker:
+        description: '每 worker 对局数'
+        required: false
+        default: '60'
+      budget_ms:
+        description: '每手预算 ms（400=快档 d14；1500=深档 不限深）'
+        required: false
+        default: '1500'
+      commit_data:
+        description: '提交标签回本分支'
+        required: false
+        default: 'true'
+        type: boolean
+  schedule:
+    - cron: '0 19 * * *'   # 每晚 UTC 03:00（北京时间）小批采集
+concurrency:
+  group: nnue-collect-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [a, b, c, d, e, f, g, h]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve active worker set
+        id: w
+        run: |
+          W='${{ inputs.workers || 3 }}'
+          ALL="a b c d e f g h"
+          KEEP=$(echo $ALL | cut -d' ' -f1-$W)
+          echo "workers=$KEEP" >> $GITHUB_OUTPUT
+          if echo " $KEEP " | grep -q " ${{ matrix.worker }} "; then
+            echo "skip=false" >> $GITHUB_OUTPUT
+          else
+            echo "worker ${{ matrix.worker }} inactive -> skip"; echo "skip=true" >> $GITHUB_OUTPUT
+          fi
+      - name: Skip inactive worker
+        if: steps.w.outputs.skip == 'true'
+        run: echo "skip"
+      - uses: actions/setup-node@v4
+        if: steps.w.outputs.skip == 'false'
+        with:
+          node-version: 24
+      - name: Build native engine
+        if: steps.w.outputs.skip == 'false'
+        run: |
+          g++ -DGOMOKU_WITH_NNUE -O2 -I src src/engine.cpp src/nnue.cpp native/main_native.cpp \
+            -o _dbg/gomoku_cli_ci
+      - name: Build Rapfi (SSE single-thread)
+        if: steps.w.outputs.skip == 'false'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq cmake
+          git clone --depth 1 https://github.com/dhbloo/rapfi.git _ci_rapfi
+          cd _ci_rapfi && git submodule update --init Networks
+          mkdir -p Rapfi/build
+          cp Networks/classical/model220723.bin Rapfi/build/
+          cp Networks/config-example/gomocalc-classical220723.toml Rapfi/build/config.toml
+          python3 - <<'EOF'
+          p = 'Rapfi/build/config.toml'
+          s = open(p).read()
+          s = s.replace('num_iteration_after_mate = 24', 'num_iteration_after_mate = 0')
+          s = s.replace('num_iteration_after_singular_root = 24', 'num_iteration_after_singular_root = 0')
+          s = s.replace('max_search_depth = 99', 'max_search_depth = 14')
+          open(p, 'w').write(s)
+          print('labels config: mate_iter=0, depth cap 14')
+          EOF
+          cd Rapfi
+          cmake -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
+            -DNO_MULTI_THREADING=ON -DUSE_AVX2=OFF -DUSE_BMI2=OFF -DUSE_SSE=ON > /dev/null
+          cmake --build build -j 2 > /dev/null
+          ls -la build/pbrain-rapfi
+      - name: Collect
+        if: steps.w.outputs.skip == 'false'
+        run: |
+          # 本地采集器路径重定向到 CI 绝对路径后运行（逻辑零改动）
+          sed -e "s#D:/gomoku/native/gomoku_cli.exe#$GITHUB_WORKSPACE/_dbg/gomoku_cli_ci#g" \
+              -e "s#D:/refs/rapfi/build1sse#$GITHUB_WORKSPACE/_ci_rapfi/Rapfi/build#g" \
+              -e "s#pbrain-rapfi.exe#pbrain-rapfi#g" \
+              -e "s#D:/gomoku#$GITHUB_WORKSPACE#g" \
+              -e "s#'D:/mingw/mingw64/bin;' + (process.env.PATH || '')#process.env.PATH || ''#g" \
+              _dbg/rapfi_collect.js > _dbg/_ci_collect.js
+          node --check _dbg/_ci_collect.js
+          node _dbg/_ci_collect.js ${{ matrix.worker }} ${{ inputs.games_per_worker || 60 }} ${{ inputs.budget_ms || 1500 }}
+      - name: Upload artifact
+        if: steps.w.outputs.skip == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapfi-labels-${{ matrix.worker }}
+          path: native/nnue/dump_rapfi_${{ matrix.worker }}.txt
+          retention-days: 30
+      - name: Commit labels back
+        if: inputs.commit_data == 'true' && steps.w.outputs.skip == 'false'
+        run: |
+          git config user.name "nnue-ci[bot]"
+          git config user.email "nnue-ci@users.noreply.github.com"
+          git add -f native/nnue/dump_rapfi_${{ matrix.worker }}.txt
+          git commit -m "ci: rapfi labels w=${{ matrix.worker }} games=${{ inputs.games_per_worker || 60 }} budget=${{ inputs.budget_ms || 1500 }}ms" || echo "nothing to commit"
+          git push origin HEAD:${{ github.ref_name }} || echo "push skipped"
