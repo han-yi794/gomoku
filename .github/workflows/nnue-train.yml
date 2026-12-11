@@ -68,8 +68,10 @@ jobs:
       - name: Accumulator differential self-check
         run: |
           CLI=$GITHUB_WORKSPACE/_dbg/gomoku_cli_ci
-          $CLI nnue-check --moves 100 --seed 3 | tee _dbg/ci_check1.log
-          $CLI nnue-check --moves 150 --seed 7 --open 9 | tee _dbg/ci_check2.log
+          # 2026-12-12: 必须加载刚训出的候选再跑差分——nnue-check 不带 --nnue 时权重不加载、
+          # 校验空转（mismatches 恒 0），"差分通过"会是假门禁（main_native.cpp 同款已修）
+          $CLI nnue-check --nnue _dbg/nnue_ci.bin --moves 100 --seed 3 | tee _dbg/ci_check1.log
+          $CLI nnue-check --nnue _dbg/nnue_ci.bin --moves 150 --seed 7 --open 9 | tee _dbg/ci_check2.log
           grep -q "mismatches=0" _dbg/ci_check1.log && grep -q "mismatches=0" _dbg/ci_check2.log \
             || { echo "NNUE differential FAILED"; exit 1; }
           echo "differential OK"

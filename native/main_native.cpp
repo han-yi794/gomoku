@@ -214,6 +214,11 @@ int main(int argc, char** argv) {
             else if (a == "--seed" && i + 1 < argc) seed = std::atoi(argv[++i]);
             else if (a == "--open" && i + 1 < argc) open = std::atoi(argv[++i]);
             else if (a == "--from" && i + 1 < argc) fromMoves = argv[++i];
+            // 2026-12-12: --nnue 已被 main() 顶部的通用预扫描消费（加载权重），
+            // 这里必须跳过该对参数，否则 nnue-check 永远无法带权 run——而空载的
+            // nnueVerifyAccumulator 是空转（mismatches 恒 0），"差分 0 失配"会变成假门禁。
+            else if (a == "--nnue" && i + 1 < argc) { ++i; continue; }
+            else if (a.rfind("--nnue=", 0) == 0) { continue; }
             else { std::fprintf(stderr, "bad argument: %s\n", a.c_str()); return 1; }
         }
         Board board;
