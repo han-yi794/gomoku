@@ -232,3 +232,39 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 - 我方教师标签：`native/nnue/dump_v{2,4,6,6deep}.txt`（**注意**：这些基础档 2026-12-02 被另一台电脑重采版覆盖过，行数比原始小）
 - 权重：`native/nnue/nnue_v8.bin`（冠军）、`_dbg/nnue_v82{a,b}.bin`、`_dbg/nnue_v8s1.bin`、`_dbg/nnue_v7.bin`、`_dbg/nnue_v7mix.bin`（历史候选，均留档）
 - 混合生成：`_dbg/mix_rapfi.js`（v8 结构）、`_dbg/mix_v82.js`、`_dbg/mix_sweep.js`；训练：`python native/nnue/train.py --data <mix> --out <bin> --iters 6000`
+
+## 14. 收官四件套（2026-12-08 → 12-11：定论 → 默认启用 → 发布 → CI 卸载）
+
+### 14.1 趋势门定论（12-08）
+
+v8 vs 当前古典（含 b4 证劣扩展），20s 档分块累积 23 局：**NNUE 13 : 6 古典 + 4 和**（两段：6:4+0D 与 7:2+4D；期间一次服务重启打断 20 局长跑，改用「分块累积」策略——`match` CLI 每局结果实时进 stdout 日志，中断不丢已完成局）。**一个月前「深档 NNUE 必负（3:5）」的结论作废**：古典经融合扫描+威胁收缩变快后，蒸馏评估的优势在深档也兑现。三档趋势门全过：2s 8:1+1D / 5s 6:0+4D / 20s 上条。
+
+### 14.2 全档位默认启用 + 发布 20261210a（12-10，用户拍板「1」）
+
+- 实现：`initGame()` 自动加载内嵌 v8 权重并 `nnueSetEnabled`（失败静默回退古典；`src/main.cpp`）；`wasmNnueEnableEmbedded` 改为显式重开用。
+- 门禁核验（NNUE 默认路径下）：4 套 node 测试全绿（**diagonal 19/19**——v5 时代第 7 项漂移在 v8 消失）；原生 9 夹具 8/9（m8 为已记录同分类漂移）；wasm 复现两处漂移均协议核验非劣：**m12 (9,6) 与期望同分**（黑 −256 万 both）、**n1 (6,8) 反而最优**（黑 −2.3 万 vs 期望 (7,8) 的 +1267 万——期望值本身挑了较差的手，与 2026-11-25 的 (8,8) 核验同族）。AGENTS.md 夹具表已加「NNUE 默认路径行」。
+- 发布：构建号 20261210a（`_dbg/bump_buildid.js`）→ `package.ps1` → dist 同步 docs/ → push → Pages built；线上 gomoku.js **SHA256 逐字节一致**。
+- **双靶陷阱（重要）**：`build/gomoku.js`（node 测试靶 ~10KB）与 `docs/gomoku.js`（浏览器靶 ~93KB，发布的是它）不是同一文件！4 套测试只覆盖前者；后者必须补 `node _dbg/smoke_docs.js`（默认 NNUE 开启、着法正常、与古典分异）+ Playwright 真浏览器冒烟（点击落子→AI 应手→步数/深度/节点正常）。
+
+### 14.3 v8 外战与数据调优的终结（12-07 ~ 12-11）
+
+- v8 vs Rapfi @20s 8 局 0:8 → 20 局 **0:20**（外部鸿沟确证为量级差：决胜位 Rapfi d38/3.8M 节点/7.5s vs 我方 d10）。
+- 数据微调全家负结果（**结论：路线到头，勿再调数据**）：v8.1（8008×3）m12 回退；v8s1（42k×1）7/9；v8.2a/b（关键位 ×3/×6）6-7/9（m13 均错）。v8 的 1605 游戏位标签 ×3（20% 份额）就是甜点；刀尖夹具每次重训重新洗牌，稳定六项不变。
+- 深标签轴（1500ms/不限深）未测完：本地深采集卡死（Rapfi 无界搜索，本地无看门狗），已移交 CI。
+
+### 14.4 CI 卸载（12-11，本轮）
+
+- `.github/workflows/nnue-collect.yml`：8 worker 矩阵（只起前 N 个）、构建原生引擎 + Linux Rapfi（SSE 单线程 + 标签配置 mate_iter=0/d14）、路径 sed 重定向跑 `_dbg/rapfi_collect.js`（`_dbg/test_sed.js` 本地模拟）、artifact + 按需回填、每晚定时。首验 171 标签/分钟/worker；共享 runner 速率波动大（同为 3 局见过 35 分钟慢局）。
+- `.github/workflows/nnue-train.yml`：重建基础档（40/12/25/10 局）→ `mix_rapfi.js` → 训练 → 导权重头 → `nnue-check` 差分自检 → 候选提交（NOT published）。
+- 坑：① 工作流触发解析只在默认分支注册表——**两个 yml 在 main 也有一份**；② Rapfi 正常退出（END 后 code 0）曾被误判错误（已修 aac16a0：只对非零退出 exit 1）。
+- 纪律不变：tier A/B / 夹具复现 / Rapfi 对局绝不上 CI（计时噪声）。
+
+### 14.5 文件完整性审计（12-11）
+
+曾发现关键文件未入库（多文件 `git add -f` 被静默丢过）：`native/nnue/dump_v2.txt`（12621 浅档标签，混合集基础成分，缺它 CI train 会混错）、`dump_rapfi_a/b/c.txt`（42k 蒸馏标签）、`_dbg/rapfi_match.js`、`analyze_games.js`、`depth_bench.js`、`smoke_docs.js`、`nnue_fixtures_replay.js` 等——已于 d943848 全部补齐。**换机后第一件事：`git ls-files native/nnue/ _dbg/` 对照本地，确认钩子脚本与数据都在。**
+
+### 14.6 下一步菜单
+
+1. CI 采集深标签（1500ms，`nnue-collect` 填 workers=8/games=60/budget=1500）→ CI 训练 → 本地三档+夹具门禁；
+2. 外部鸿沟唯一剩余量级路：搜索架构改造（数周级）；
+3. 或维持现状：线上已是历史最强版本（v8 默认 + 古典全套优化）。
