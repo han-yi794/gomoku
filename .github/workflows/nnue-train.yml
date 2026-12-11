@@ -1,0 +1,90 @@
+name: nnue-train
+
+# NNUE 蒸馏训练（CI 版）：重建基础档 → 混合（rapfi 标签去重）→ 训练 → 换嵌权重头 →
+# 累加器差分自检 → 候选权重提交（不自动发布：档位/夹具门禁在本地安静机器上测）。
+# 用法：Actions → nnue-train → Run workflow。标签来自仓库内已提交的
+# native/nnue/dump_rapfi_*.txt（由 nnue-collect 工作流回填），或本地先推上去。
+on:
+  workflow_dispatch:
+    inputs:
+      rapfi_weight:
+        description: 'rapfi 标签在混合里的份数（1/2/3；v8 用 3 ≈ 20% 份额）'
+        required: false
+        default: '3'
+      iters:
+        description: '训练迭代数'
+        required: false
+        default: '6000'
+  workflow_call:
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build native engine (feat + nnue-check + base-tier dump)
+        run: |
+          g++ -DGOMOKU_WITH_NNUE -O2 -I src src/engine.cpp src/nnue.cpp native/main_native.cpp \
+            -o _dbg/gomoku_cli_ci
+      - name: Install numpy
+        run: pip install numpy
+      - name: Rebuild base tiers (reduced volume, same structure)
+        run: |
+          CLI=$GITHUB_WORKSPACE/_dbg/gomoku_cli_ci
+          $CLI dump --games 40 --budget 300 --open 8 --sanitize --out native/nnue/dump_v2.txt || true
+          $CLI dump --games 12 --budget 800 --open 8 --sanitize --out native/nnue/dump_v4.txt || true
+          $CLI dump --games 25 --budget 3000 --open 8 --sanitize --out native/nnue/dump_v6.txt || true
+          $CLI dump --games 10 --budget 10000 --open 8 --sanitize --out native/nnue/dump_v6deep.txt || true
+          wc -l native/nnue/dump_v*.txt
+      - name: Mix + train + export
+        run: |
+          # mix_rapfi.js 固定 ×3；按输入权重改写混合行数权重
+          node _dbg/mix_rapfi.js | tee _dbg/mix_log.txt
+          W='${{ inputs.rapfi_weight || 3 }}'
+          if [ "$W" != "3" ]; then
+            node -e "
+              const fs=require('fs');
+              const lines=fs.readFileSync('_dbg/mix_v8.txt','utf8').split('\n').filter(Boolean);
+              // 混合文件布局：[ours...][rapfi x3]；按权重重建
+              const nn='D:/gomoku/native/nnue/'.replace('D:/gomoku', process.env.GITHUB_WORKSPACE||'.');
+              function dl(f){return fs.readFileSync(f,'utf8').split(/\r?\n/).filter(l=>{if(!l||l.startsWith('#'))return false;const p=l.split('\t');if(p.length!==2)return false;const fe=p[1].split(' ');return fe.length===62&&fe.every(x=>x!==''&&Number.isFinite(Number(x)));});}
+              const ours=[...dl(nn+'dump_v2.txt'),...dl(nn+'dump_v4.txt'),...dl(nn+'dump_v6.txt'),...dl(nn+'dump_v6deep.txt')];
+              const seen=new Set();const rap=[];
+              for(const f of ['dump_rapfi_a.txt','dump_rapfi_b.txt','dump_rapfi_c.txt']){const p=nn+f;if(!fs.existsSync(p))continue;for(const l of dl(p)){const t=l.indexOf('\t');if(t<0)continue;const ft=l.slice(t+1);if(seen.has(ft))continue;seen.add(ft);rap.push(l);} }
+              const out=[...ours];for(let i=0;i<Number('$W');i++)out.push(...rap);
+              fs.writeFileSync('_dbg/mix_v8.txt', out.join('\n')+'\n');
+              console.log('reweighted: ours='+ours.length+' rapfi='+rap.length+'x'+'$W'+' total='+out.length);
+            "
+          fi
+          python native/nnue/train.py --data _dbg/mix_v8.txt --out _dbg/nnue_ci.bin --iters ${{ inputs.iters || 6000 }}
+          python native/nnue/export_weights_header.py --bin _dbg/nnue_ci.bin --out src/nnue_weights.h
+      - name: Accumulator differential self-check
+        run: |
+          CLI=$GITHUB_WORKSPACE/_dbg/gomoku_cli_ci
+          $CLI nnue-check --moves 100 --seed 3 | tee _dbg/ci_check1.log
+          $CLI nnue-check --moves 150 --seed 7 --open 9 | tee _dbg/ci_check2.log
+          grep -q "mismatches=0" _dbg/ci_check1.log && grep -q "mismatches=0" _dbg/ci_check2.log \
+            || { echo "NNUE differential FAILED"; exit 1; }
+          echo "differential OK"
+      - name: Upload candidate weights
+        uses: actions/upload-artifact@v4
+        with:
+          name: nnue-weights-candidate
+          path: |
+            _dbg/nnue_ci.bin
+            src/nnue_weights.h
+          retention-days: 30
+      - name: Commit candidate header (NOT auto-published)
+        run: |
+          git config user.name "nnue-ci[bot]"
+          git config user.email "nnue-ci@users.noreply.github.com"
+          git add -f src/nnue_weights.h
+          git commit -m "ci: trained NNUE candidate w=${{ inputs.rapfi_weight || 3 }} iters=${{ inputs.iters || 6000 }} (auto; local gates required before publish)" || echo "nothing to commit"
+          git push origin HEAD:${{ github.ref_name }} || echo "push skipped"
