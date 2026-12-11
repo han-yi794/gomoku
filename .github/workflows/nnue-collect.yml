@@ -32,6 +32,9 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    permissions:
+      contents: write   # 2026-12-11: commit-back needs write; the default token was
+                        # read-only (run #1 log: "Contents: read") so every push failed
     strategy:
       fail-fast: false
       matrix:
@@ -111,4 +114,6 @@ jobs:
           git config user.email "nnue-ci@users.noreply.github.com"
           git add -f native/nnue/dump_rapfi_${{ matrix.worker }}.txt
           git commit -m "ci: rapfi labels w=${{ matrix.worker }} games=${{ inputs.games_per_worker || 60 }} budget=${{ inputs.budget_ms || 1500 }}ms" || echo "nothing to commit"
-          git push origin HEAD:${{ github.ref_name }} || echo "push skipped"
+          # 2026-12-11: 失败必须响——旧版 `|| echo "push skipped"` 把权限/竞态失败吞掉，
+          # 标签只留在 artifact 里、分支上看不见（run #1/#2 都因此零提交）
+          git push origin HEAD:${{ github.ref_name }} || { echo "::error::label push failed (token permissions? retry?)"; exit 1; }
