@@ -200,6 +200,8 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 - **此前两次误判记录**：① 我曾把 7 个 inactive 秒跳的 worker 读成"completed success"；② 几次 push 失败我误判为网络抖动，实为 token 缺 `workflow` scope。均已向用户纠正。
 - **修复三件套（全部入库）**：采集器逐标签落盘 + CI 每 5 局 checkpoint（`3c671e7`）；工作流 `contents: write` + 回推失败硬错（`b3d2605`，需用户 `gh auth refresh -s workflow` 授权后推上）；cron 每晚一次改**每 3 小时一轮**、默认批量 60→6 局/worker（`afb52b7`）。下一轮（21:00 UTC）起超时最多丢 1 局、标签可直接落分支。
 - **v9 管线就绪**：`_dbg/mix_rapfi_v9.js`（v8 冠军结构 + 1500ms 深档新轴，深档文件不存在时会报 too small 而非空训）；收割后一条链：mix → train 6000 iters → nnue-check 0 失配 → bench 18/18 → 记档。
+- **main 侧移植（12-11 夜，关键补刀）**：GitHub 定时只从**默认分支注册**——研究分支的 cron 永不触发，而 main 上是旧的每晚 cron + 无权限 + 旧 collector。已在 main（`74b2422`）把工作流改为：**每 3h 定时 + 检出 `handoff/nnue-v7` 跑采集 + 标签回推研究分支 + contents:write + 失败硬错**；main 保持干净发布树。下一轮 21:00 UTC 起为修好链路的首次定时运行。
+- **浏览器引擎交叉验证**（wasm 复现 25 位）：进攻 17/17 全中；防守 8 位中 n1→(6,8)、g11-m12→(9,6) 为 §14.2 已核验可接受的 wasm/原生双轨偏移（协议核验同分/更优），原生 bench（18 夹具）仍是判定门禁。
 ## 12. v7 安静机器终判（2026-12-01；用户指示：完成训练 → 对比远端 v6 → 决定取舍）
 
 **测量纪律（本轮新增铁律，推翻 §9 部分档位数字）**：tier A/B 与夹具复现对 CPU 负载极度敏感——3 路采集并行时同一套 v7 权重 2s 档跑出「0:3+7D 占优」，安静机器同权重复测是「**2:6+2D 惨败**」。§9 记录的探针 2s 0:3+7D / 5s 3:5+2D 均为有负载数字，**作废**；下表全部为安静机器（无采集、无并行作业）数据。
