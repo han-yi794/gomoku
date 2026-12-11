@@ -93,9 +93,12 @@ const rng = require('crypto');
 
 function checkpointCommit() {
   if (process.env.GITHUB_ACTIONS !== 'true') return;   // 只在 CI  checkpoint，本地跑不动 git
+  // 身份必须内联：工作流的 git config 在后面的步骤里，采集步骤内执行 git 会
+  // "Author identity unknown" 抛错——2026-12-11 首跑因此全程静默无 checkpoint。
+  const git = (args) => execSync(`git -c user.name='nnue-ci[bot]' -c user.email='nnue-ci@users.noreply.github.com' ${args}`, { stdio: 'ignore' });
   try {
-    execSync(`git add -f "${OUT}"`, { stdio: 'ignore' });
-    execSync(`git commit -m "ci: rapfi checkpoint w=${WORKER} games=${games}"`, { stdio: 'ignore' });
+    git(`add -f "${OUT}"`);
+    git(`commit -m "ci: rapfi checkpoint w=${WORKER} games=${games}"`);
     for (let i = 0; i < 3; i++) {
       try {
         execSync('git pull --rebase -q origin HEAD', { stdio: 'ignore' });
@@ -105,7 +108,9 @@ function checkpointCommit() {
       } catch (e) { /* 并发 worker 推挤——重试 */ }
     }
     console.log(`  ${WORKER}: checkpoint push failed after retries (artifact still carries the labels)`);
-  } catch (e) { /* 无新提交等 */ }
+  } catch (e) {
+    console.log(`  ${WORKER}: checkpoint commit failed: ${e.message.split('\n')[0]}`);
+  }
 }
   for (let g = 0; g < GAMES; g++) {
     const board = new Array(SIZE * SIZE).fill(0);
