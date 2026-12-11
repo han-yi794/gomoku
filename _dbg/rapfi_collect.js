@@ -83,9 +83,30 @@ async function main() {
   proc.stdin.write('INFO max_memory 268435456\n');
   await new Promise((r) => setTimeout(r, 800));
 
-  const out = fs.createWriteStream(OUT, { flags: 'a' });
-  let totalLines = 0, games = 0;
-  const rng = require('crypto');
+  // 2026-12-11: timeout-safe writes. run #2 lost 5.5h of work to the job timeout
+// because everything sat in the write-stream buffer and the commit only ran at
+// the very end. Now every label lands on disk immediately (appendFileSync) and
+// CI checkpoints (commit+push, rebase-retry) every 5 games - a timeout costs at
+// most the current game. The file opens with flags 'a' (cumulative across runs).
+let totalLines = 0, games = 0;
+const rng = require('crypto');
+
+function checkpointCommit() {
+  if (process.env.GITHUB_ACTIONS !== 'true') return;   // 只在 CI  checkpoint，本地跑不动 git
+  try {
+    execSync(`git add -f "${OUT}"`, { stdio: 'ignore' });
+    execSync(`git commit -m "ci: rapfi checkpoint w=${WORKER} games=${games}"`, { stdio: 'ignore' });
+    for (let i = 0; i < 3; i++) {
+      try {
+        execSync('git pull --rebase -q origin HEAD', { stdio: 'ignore' });
+        execSync(`git push -q origin HEAD:${process.env.GITHUB_REF_NAME || 'handoff/nnue-v7'}`, { stdio: 'ignore' });
+        console.log(`  ${WORKER}: checkpoint pushed (games=${games}, lines=${totalLines})`);
+        return;
+      } catch (e) { /* 并发 worker 推挤——重试 */ }
+    }
+    console.log(`  ${WORKER}: checkpoint push failed after retries (artifact still carries the labels)`);
+  } catch (e) { /* 无新提交等 */ }
+}
   for (let g = 0; g < GAMES; g++) {
     const board = new Array(SIZE * SIZE).fill(0);
     const history = [];
@@ -125,7 +146,7 @@ async function main() {
       if (label !== null) {
         try {
           const feats = ourFeats(history);
-          out.write(`${label}\t${feats.split(/\s+/).join(' ')}\n`);
+          fs.appendFileSync(OUT, `${label}\t${feats.split(/\s+/).join(' ')}\n`);
           totalLines++;
         } catch (e) { /* feat 失败跳过该手 */ }
       }
@@ -136,8 +157,9 @@ async function main() {
     }
     games++;
     if (games % 5 === 0) console.log(`  ${WORKER}: ${games}/${GAMES} games, lines=${totalLines}`);
+    if (games % 5 === 0) checkpointCommit();   // CI: 每 5 局落账，超时最多丢当前局
   }
-  out.end();
+  checkpointCommit();   // 收尾再补一次（不足 5 局的尾巴）
   proc.stdin.write('END\n');
   setTimeout(() => proc.kill(), 500);
   console.log(`=== collect ${WORKER}: games=${games} lines=${totalLines} -> ${OUT} ===`);
