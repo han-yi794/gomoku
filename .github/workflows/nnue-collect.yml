@@ -10,9 +10,9 @@ on:
         required: false
         default: '3'
       games_per_worker:
-        description: '每 worker 对局数'
+        description: '每 worker 对局数（默认 6：配合 3h 一轮的高频小批，单轮 ~30-90 分钟）'
         required: false
-        default: '60'
+        default: '6'
       budget_ms:
         description: '每手预算 ms（400=快档 d14；1500=深档 不限深）'
         required: false
@@ -23,7 +23,9 @@ on:
         default: 'true'
         type: boolean
   schedule:
-    - cron: '0 19 * * *'   # 每晚 UTC 03:00（北京时间）小批采集
+    - cron: '0 */3 * * *'   # 2026-12-11: 每 3 小时一轮（UTC 00/03/.../21 = 北京时间每 3h 准点）。
+                           # 原每晚一次配 60 局/worker 会跑满 5.5h 并撞 330min 超时（run #2 实证）；
+                           # 改为高频小批 + 追加式 dump + checkpoint，速率由 runner 决定、丢失有界。
 concurrency:
   group: nnue-collect-${{ github.ref }}
   cancel-in-progress: false
