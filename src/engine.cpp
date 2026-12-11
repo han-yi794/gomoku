@@ -2277,13 +2277,17 @@ SearchResult findBestMove(Board& board) {
         ctx().timedOut = savedTimedOutP;
     }
 
-    // ===== 落子深证（b4，2026-11-28 用户选定） =====
+    // ===== 落子深证（b4，2026-11-28 用户选定；2026-12-11 闸门条件修正） =====
     // b3 探针层（VCF6/VCT8 + 放宽节点）只覆盖浅杀，远距将杀整类漏过——实测 m12 类
     // 杀着需对手 13.5s 全引擎深搜才证（第 11/12/13 局的主败类）。收尾再对选中着做
     // 一次对手侧全引擎深搜，证出 mate 即升级为拒选，走 b3 的幸存者路径。
-    // 闸门哲学与标注治理 L2（main_native.cpp）一致：自评乐观（>-300 万 = 引擎还没
-    // 看见危险）+ 对手盘面有实质威胁结构（潜在威胁分达冲四级）；深搜 3/4 预算封顶
+    // 闸门哲学与标注治理 L2（main_native.cpp）一致：自评未入深败带（引擎尚未"已证
+    // 全败"）+ 对手盘面有实质威胁结构（潜在威胁分达冲四级）；深搜 3/4 预算封顶
     // 20s（困难 20s → 单步至多 ~35s，UI「关键局面更久」已声明）。低预算档跳过。
+    // 12-11 修正：原条件「主搜 > -300 万」假设"引擎已看见危险就不会走错"——实测
+    // m13 反例：主搜把败着 (10,8) 评为 -370 万（半察觉区），而其自身深验说黑方
+    // +909 万（协议核验：(10,8) +909 万 vs 正解 (6,4) +371 万）。半察觉区恰是评估
+    // 盲区高发带，故改为只跳过「已证全败」的深败带（<= -900 万）。
     #ifdef GOMOKU_B4_TRACE
     if (!ctx().inPostScan && result.bestX >= 0) {
         std::fprintf(stderr, "[b4-trace] raw=%lld threat=%lld CLOSED_FOUR=%d cands=%zu budget=%lld\n",
@@ -2293,7 +2297,7 @@ SearchResult findBestMove(Board& board) {
 #endif
     if (!ctx().inPostScan && result.bestX >= 0 && rootCandidates.size() >= 2 &&
         g_timeBudgetMs >= 8000 &&
-        bestRawScore > -3000000 && bestRawScore < WIN_SCORE_FLOOR &&
+        bestRawScore > -9000000 && bestRawScore < WIN_SCORE_FLOOR &&
         potentialThreatScore(board, rootOpponent) >= CLOSED_FOUR) {
         int deepPickIdx = -1;
         for (size_t i = 0; i < rootCandidates.size(); i++) {
