@@ -42,6 +42,14 @@
 
 **发布记录 20261210a（2026-12-10，NNUE 全档位默认启用首版）**：分支 handoff/nnue-v7，Pages 构建 built、gomoku.js 线上逐字节 SHA256 一致（2C5BBBB53DC1…）。产物双靶注意：build/gomoku.js（node 测试靶，~10KB）与 docs/gomoku.js（浏览器/单文件靶，~93KB）**不是同一文件**——4 套测试跑前者，发布的是后者；后者已用 _dbg/smoke_docs.js 冒烟（默认 NNUE 开启、着法正常、与古典路径分异）。随包：dist/ 便携 zip。内容 = 古典优化全套（b4 TT 修复/融合扫描/威胁收缩/b4 证劣扩展，安静机器夹具 9/9）+ v8 蒸馏 NNUE 默认开。
 
+## NNUE 流水线（GitHub Actions，2026-12-11）
+
+采集与训练卸载到 CI（公开仓库免费额度），本地机器专留给计时敏感测量。两个工作流（main 与 handoff/nnue-v7 都有副本——触发解析只在默认分支注册表里找，故 main 必须有）：
+
+- **nnue-collect**（.github/workflows/nnue-collect.yml）：workflow_dispatch 填 workers/games/budget，或每晚 UTC 19:00 定时小批。8 个 worker 矩阵（只起前 N 个，其余 skip），每个 job 构建原生引擎 + Linux 版 Rapfi（SSE 单线程；标签专用配置 mate_iter=0/d14），跑 _dbg/rapfi_collect.js（路径 sed 重定向到 runner，_dbg/test_sed.js 本地模拟验证过）。标签上传 artifact + 按输入回填分支。实测：runner 首验 171 标签/分钟/worker，但共享 runner CPU 波动大（同为 3 局曾出现 35 分钟以上的慢局）——**CI 的价值是 8 路并行 + 免费 + 释放本地机器，单 worker 速率不稳定**。
+- **nnue-train**（.github/workflows/nnue-train.yml）：重建基础档（本机教师降量重采 40/12/25/10 局）→ mix_rapfi.js 混合（rapfi 标签按特征串去重）→ 训练 → 换嵌权重头 → nnue-check 差分自检（CI 唯一允许的确定性检查）→ 候选权重提交，标注 NOT published。
+- **纪律**：tier A/B、夹具复现、Rapfi 对局绝不上 CI（共享 runner 计时噪声——同权重曾因 CPU 争抢从 0:3+7D 翻成 2:6:2D）。
+
 ## 构建号
 
 格式 `YYYYMMDD<字母>`（如 `20261114b`）。修改时同步：`index.html` 的 `window.__GOMOKU_BUILD__` 与 `<script src="build/gomoku.js?v=...">`；发布时再同步 `docs/` 与两个子版本页。
