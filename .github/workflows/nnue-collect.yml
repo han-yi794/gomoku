@@ -10,9 +10,9 @@ on:
         required: false
         default: '3'
       games_per_worker:
-        description: '每 worker 对局数'
+        description: '每 worker 对局数（默认 6：配合 3h 一轮的高频小批，单轮 ~30-90 分钟）'
         required: false
-        default: '60'
+        default: '6'
       budget_ms:
         description: '每手预算 ms（400=快档 d14；1500=深档 不限深）'
         required: false
@@ -23,7 +23,9 @@ on:
         default: 'true'
         type: boolean
   schedule:
-    - cron: '0 19 * * *'   # 每晚 UTC 03:00（北京时间）小批采集
+    - cron: '0 */3 * * *'   # 2026-12-11: 每 3 小时一轮（UTC 00/03/.../21 = 北京时间每 3h 准点）。
+                           # 原每晚一次配 60 局/worker 会跑满 5.5h 并撞 330min 超时（run #2 实证）；
+                           # 改为高频小批 + 追加式 dump + checkpoint，速率由 runner 决定、丢失有界。
 concurrency:
   group: nnue-collect-${{ github.ref }}
   cancel-in-progress: false
@@ -32,12 +34,17 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    permissions:
+      contents: write   # 2026-12-11: commit-back needs write; the default token was
+                        # read-only (run #1 log: "Contents: read") so every push failed
     strategy:
       fail-fast: false
       matrix:
         worker: [a, b, c, d, e, f, g, h]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: handoff/nnue-v7   # 定时从默认分支注册，但采集链路与数据都在研究分支上
       - name: Resolve active worker set
         id: w
         run: |
@@ -111,4 +118,6 @@ jobs:
           git config user.email "nnue-ci@users.noreply.github.com"
           git add -f native/nnue/dump_rapfi_${{ matrix.worker }}.txt
           git commit -m "ci: rapfi labels w=${{ matrix.worker }} games=${{ inputs.games_per_worker || 60 }} budget=${{ inputs.budget_ms || 1500 }}ms" || echo "nothing to commit"
-          git push origin HEAD:${{ github.ref_name }} || echo "push skipped"
+          # 2026-12-11: 失败必须响——旧版 `|| echo "push skipped"` 把权限/竞态失败吞掉，
+          # 标签只留在 artifact 里、分支上看不见（run #1/#2 都因此零提交）
+          git push origin HEAD:handoff/nnue-v7 || { echo "::error::label push failed (token permissions? retry?)"; exit 1; }
