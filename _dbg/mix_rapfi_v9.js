@@ -31,18 +31,22 @@ function dedupe(lines) {
   return out;
 }
 
+// usage: node _dbg/mix_rapfi_v9.js [deepWeight=2] [--with-v8tier]
+// 2026-12-12 修正：默认【不含】v8 游戏位档——dump_rapfi_a/b/c 现为 42k 全量，而冠军
+// 是「1605 ×3」，42k×3 正是已判负的 v8s1 配置（7/9，§13.3）。默认配方 = 基础档 +
+// 1500ms 深档（唯一未测轴）；要带 v8 档需显式 --with-v8tier。
 const weight = +(process.argv[2] || 2);
+const withV8 = process.argv.includes('--with-v8tier');
 const shallow = dataLines(nn + 'dump_v2.txt');
 const mid = dataLines(nn + 'dump_v4.txt');
 const deep3s = loadSome([nn + 'dump_v6.txt', 'D:/gomoku/_dbg/v6_more.txt'], '3s-sanitized');
 const deep10s = loadSome([nn + 'dump_v6deep.txt', 'D:/gomoku/_dbg/v6deep_more.txt'], '10s-deep');
-const v8Tier = dedupe(loadSome([nn + 'dump_rapfi_a.txt', nn + 'dump_rapfi_b.txt', nn + 'dump_rapfi_c.txt',
-                                'D:/gomoku/_dbg/dump_rapfi_probe.txt'], 'rapfi-teacher-v8'));
+const v8Tier = withV8 ? dedupe(loadSome([nn + 'dump_rapfi_a.txt', nn + 'dump_rapfi_b.txt', nn + 'dump_rapfi_c.txt',
+                                         'D:/gomoku/_dbg/dump_rapfi_probe.txt'], 'rapfi-teacher-v8')) : [];
 const deep1500 = dedupe(loadSome([nn + 'dump_rapfi_d.txt', 'D:/gomoku/_dbg/dump_rapfi_ci.txt'],
                                  'rapfi-deep-1500'));
 
-const out = [...shallow, ...mid, ...deep3s, ...deep10s,
-             ...v8Tier, ...v8Tier, ...v8Tier];
+const out = [...shallow, ...mid, ...deep3s, ...deep10s, ...v8Tier, ...v8Tier, ...v8Tier];
 for (let i = 0; i < weight; i++) out.push(...deep1500);
 fs.writeFileSync('D:/gomoku/_dbg/mix_v9.txt', out.join('\n') + '\n');
-console.log(`mix_v9: shallow=${shallow.length} mid=${mid.length} 3s=${deep3s.length} 10s=${deep10s.length} v8tier=${v8Tier.length}x3 deep1500=${deep1500.length}x${weight} total=${out.length}`);
+console.log(`mix_v9: shallow=${shallow.length} mid=${mid.length} 3s=${deep3s.length} 10s=${deep10s.length} v8tier=${withV8 ? v8Tier.length + 'x3' : 'off'} deep1500=${deep1500.length}x${weight} total=${out.length}`);
