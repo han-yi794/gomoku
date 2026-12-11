@@ -102,7 +102,9 @@ function checkpointCommit() {
     for (let i = 0; i < 3; i++) {
       try {
         execSync('git pull --rebase -q origin HEAD', { stdio: 'ignore' });
-        execSync(`git push -q origin HEAD:${process.env.GITHUB_REF_NAME || 'handoff/nnue-v7'}`, { stdio: 'ignore' });
+        // 标签永远回研究分支：从任何 ref 点火（含 main 的并行批次）都推 handoff/nnue-v7，
+        // 不随 GITHUB_REF_NAME 漂移（避免污染 main 发布树）
+        execSync('git push -q origin HEAD:handoff/nnue-v7', { stdio: 'ignore' });
         console.log(`  ${WORKER}: checkpoint pushed (games=${games}, lines=${totalLines})`);
         return;
       } catch (e) { /* 并发 worker 推挤——重试 */ }
