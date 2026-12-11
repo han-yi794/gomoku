@@ -266,7 +266,7 @@ v8 vs 当前古典（含 b4 证劣扩展），20s 档分块累积 23 局：**NNU
 
 ### 14.4 CI 卸载（12-11，本轮）
 
-- `.github/workflows/nnue-collect.yml`：8 worker 矩阵（只起前 N 个）、构建原生引擎 + Linux Rapfi（SSE 单线程 + 标签配置 mate_iter=0/d14）、路径 sed 重定向跑 `_dbg/rapfi_collect.js`（`_dbg/test_sed.js` 本地模拟）、artifact + 按需回填、每晚定时。首验 171 标签/分钟/worker；共享 runner 速率波动大（同为 3 局见过 35 分钟慢局）。
+- `.github/workflows/nnue-collect.yml`：8 worker 矩阵（只起前 N 个）、构建原生引擎 + Linux Rapfi（SSE 单线程 + 标签配置 mate_iter=0/d14）、路径 sed 重定向跑 `_dbg/rapfi_collect.js`（`_dbg/test_sed.js` 本地模拟）、artifact + 按需回填。**2026-12-11 起：定时从每晚一次改为每 3 小时一轮，默认批量 60→6 局/worker**（原 60 局会跑 5.5h 撞 330min 超时且全丢；现在高频小批 + 追加式 dump + 每 5 局 checkpoint，丢失有界、标签直接落分支）。首验 171 标签/分钟/worker；共享 runner 速率波动大（同为 3 局见过 35 分钟慢局）。
 - `.github/workflows/nnue-train.yml`：重建基础档（40/12/25/10 局）→ `mix_rapfi.js` → 训练 → 导权重头 → `nnue-check` 差分自检 → 候选提交（NOT published）。
 - 坑：① 工作流触发解析只在默认分支注册表——**两个 yml 在 main 也有一份**；② Rapfi 正常退出（END 后 code 0）曾被误判错误（已修 aac16a0：只对非零退出 exit 1）。
 - 纪律不变：tier A/B / 夹具复现 / Rapfi 对局绝不上 CI（计时噪声）。
