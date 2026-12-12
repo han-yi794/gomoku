@@ -96,6 +96,12 @@ function checkpointCommit() {
   // 身份必须内联：工作流的 git config 在后面的步骤里，采集步骤内执行 git 会
   // "Author identity unknown" 抛错——2026-12-11 首跑因此全程静默无 checkpoint。
   const git = (args) => execSync(`git -c user.name='nnue-ci[bot]' -c user.email='nnue-ci@users.noreply.github.com' ${args}`, { stdio: 'ignore' });
+  // 2026-12-12 血泪：run 49006279861 三个 worker 各写了 ~100 行标签，但 artifact 里
+  // 全是旧版——checkpoint 的 `git pull --rebase` 在冲突/失败时把工作区文件回退成远端
+  // 版本，采集成果被自己的 git 操作毁掉（比推送失败更严重）。对策：**git 之前先备份、
+  // git 之后无条件还原**，artifact 永远携带真实标签；rebase 失败立即 abort。
+  const BAK = OUT + '.ckpt.bak';
+  try { fs.copyFileSync(OUT, BAK); } catch (e) { /* 首局前文件可能不存在 */ }
   try {
     git(`add -f "${OUT}"`);
     git(`commit -m "ci: rapfi checkpoint w=${WORKER} games=${games}"`);
@@ -108,6 +114,7 @@ function checkpointCommit() {
         console.log(`  ${WORKER}: checkpoint pushed (games=${games}, lines=${totalLines})`);
         return;
       } catch (e) {
+        try { execSync('git rebase --abort', { stdio: 'ignore' }); } catch (e2) { /* 无 rebase 在进行 */ }
         if (i === 2) console.log(`  ${WORKER}: push attempt ${i + 1} failed: ${(e.stderr ? String(e.stderr).split('\n')[0] : e.message.split('\n')[0])}`);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);   // 同步退避 3s（非 async 上下文）
       }
@@ -116,6 +123,9 @@ function checkpointCommit() {
   } catch (e) {
     const detail = (e.stderr ? String(e.stderr).split('\n').slice(0, 3).join(' | ') : e.message.split('\n')[0]);
     console.log(`  ${WORKER}: checkpoint commit failed: ${detail}`);
+  } finally {
+    // 无论 git 成败，还原真实标签文件（防 rebase 回退毁了 artifact）
+    try { fs.copyFileSync(BAK, OUT); } catch (e) { /* 无备份 */ }
   }
 }
   // 2026-12-12: 墙钟自限——慢 runner 上 3 局 × 1500ms 可能跑满 330 分钟仍不完，
