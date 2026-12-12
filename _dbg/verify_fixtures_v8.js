@@ -6,7 +6,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const CLI = 'D:/gomoku/native/gomoku_cli.exe';
-const NNUE = '_dbg/nnue_v8.bin';
+const NNUE = process.env.NNUE_BIN || '_dbg/nnue_v8.bin';   // 可测任意候选权重
 
 function search(moves, budget) {
   const args = ['search', '--level', '2', '--budget', String(budget), '--nnue', NNUE];
