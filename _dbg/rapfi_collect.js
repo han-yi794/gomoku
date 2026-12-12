@@ -163,10 +163,13 @@ function checkpointCommit() {
       if (history.length % 20 === 0) console.log(`  ${WORKER} game ${g + 1}: ply ${history.length}, lines=${totalLines}`);
     }
     games++;
-    if (games % 5 === 0) console.log(`  ${WORKER}: ${games}/${GAMES} games, lines=${totalLines}`);
-    if (games % 5 === 0) checkpointCommit();   // CI: 每 5 局落账，超时最多丢当前局
+    // 2026-12-12: 5 局间隔在慢 runner 上等于没有（run 48881038397 的 b/c 跑 5.75h
+    // 没到第 5 局，全丢）。改每 2 局 + 尾巴必落——慢机上也能留住成果。
+    if (games % 2 === 0) console.log(`  ${WORKER}: ${games}/${GAMES} games, lines=${totalLines}`);
+    if (games % 2 === 0) checkpointCommit();
+    else if (games === GAMES) checkpointCommit();   // 奇数局数的尾巴
   }
-  checkpointCommit();   // 收尾再补一次（不足 5 局的尾巴）
+  if (GAMES % 2 === 1) checkpointCommit();   // 奇数总量的最后一局
   proc.stdin.write('END\n');
   setTimeout(() => proc.kill(), 500);
   console.log(`=== collect ${WORKER}: games=${games} lines=${totalLines} -> ${OUT} ===`);
