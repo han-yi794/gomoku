@@ -229,6 +229,7 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 - **v9 管线就绪**：`_dbg/mix_rapfi_v9.js`（v8 冠军结构 + 1500ms 深档新轴，深档文件不存在时会报 too small 而非空训）；收割后一条链：mix → train 6000 iters → nnue-check 0 失配 → bench 18/18 → 记档。
 - **main 侧移植（12-11 夜，关键补刀）**：GitHub 定时只从**默认分支注册**——研究分支的 cron 永不触发，而 main 上是旧的每晚 cron + 无权限 + 旧 collector。已在 main（`74b2422`）把工作流改为：**每 3h 定时 + 检出 `handoff/nnue-v7` 跑采集 + 标签回推研究分支 + contents:write + 失败硬错**；main 保持干净发布树。
 - **GitHub cron 对本仓库从不触发（新坑，实测）**：main 上的 19:00 每夜 cron 与新的 0 */3 cron 均**未产生过任何 schedule 触发的 run**（run 列表史上只有 workflow_dispatch）。工作流注册正常（state=active），原因未明（疑仓库级调度限制）。**解法：弃用 GitHub cron，改用本地调度器**——自动化任务每 165 分钟 `gh workflow run` 派发一次（先查 in_progress 防叠堆），首轮 run 48881038397 于 21:37 UTC 手动点火验证。main 工作流里的 cron 保留（若哪天恢复触发只是排队加成，无害）。
+- **订正（2026-12-12 14:00）**：main 侧工作流修好（`74b2422`：3h cron + contents:write + 检出研究分支）后，**定时触发恢复**——run `48965184926`（event=**schedule**，10:49 UTC）是史上第一个 schedule run（相对 09:00 UTC 边界迟 ~2h，符合 GitHub 调度延迟记录）。此后采集有"定时（ GitHub 侧、不依赖本机）+ 本机派发补空窗"双保险；`e603828` 的 200 分钟墙钟自限让慢机也必落至少 1 局。checkpoint 推送失败诊断：pull-rebase-push 全序列本地一次通过（exit 0）→ CI 侧失败为环境特定（疑 3 worker 并发非快进冲突或 fetch-depth:1 浅克隆摩擦），下一批带 stderr 诊断的采集会给出 git 真实报错。
 - **浏览器引擎交叉验证**（wasm 复现 25 位）：进攻 17/17 全中；防守 8 位中 n1→(6,8)、g11-m12→(9,6) 为 §14.2 已核验可接受的 wasm/原生双轨偏移（协议核验同分/更优），原生 bench（18 夹具）仍是判定门禁。
 ## 12. v7 安静机器终判（2026-12-01；用户指示：完成训练 → 对比远端 v6 → 决定取舍）
 
