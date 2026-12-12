@@ -112,7 +112,7 @@ jobs:
           path: native/nnue/dump_rapfi_${{ matrix.worker }}.txt
           retention-days: 30
       - name: Commit labels back
-        if: inputs.commit_data == 'true' && steps.w.outputs.skip == 'false'
+        if: inputs.commit_data && steps.w.outputs.skip == 'false'
         run: |
           git config user.name "nnue-ci[bot]"
           git config user.email "nnue-ci@users.noreply.github.com"
