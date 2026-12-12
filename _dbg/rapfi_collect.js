@@ -109,7 +109,7 @@ function checkpointCommit() {
         return;
       } catch (e) {
         if (i === 2) console.log(`  ${WORKER}: push attempt ${i + 1} failed: ${(e.stderr ? String(e.stderr).split('\n')[0] : e.message.split('\n')[0])}`);
-        await new Promise(r => setTimeout(r, 3000));   // 失败退避再试
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);   // 同步退避 3s（非 async 上下文）
       }
     }
     console.log(`  ${WORKER}: checkpoint push failed after retries (artifact still carries the labels)`);
