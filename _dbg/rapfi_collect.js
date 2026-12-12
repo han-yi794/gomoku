@@ -118,7 +118,16 @@ function checkpointCommit() {
     console.log(`  ${WORKER}: checkpoint commit failed: ${detail}`);
   }
 }
+  // 2026-12-12: 墙钟自限——慢 runner 上 3 局 × 1500ms 可能跑满 330 分钟仍不完，
+  // 到点被 GitHub 割断 = 全丢（今天阵亡 3 个 worker）。到 cap 不再开新局（但必打完
+  // 当前局并干净退出，让 artifact 上传）。CI job 上限 330 分钟 → 留 130 分钟余量。
+  const T0 = Date.now();
+  const CAP_MS = +(process.env.COLLECT_CAP_MS || 200 * 60 * 1000);
   for (let g = 0; g < GAMES; g++) {
+    if (games >= 1 && Date.now() - T0 > CAP_MS) {
+      console.log(`  ${WORKER}: wall-clock cap reached after ${games} games (${Math.round((Date.now() - T0) / 60000)}min) - stopping cleanly`);
+      break;
+    }
     const board = new Array(SIZE * SIZE).fill(0);
     const history = [];
     // 随机开局前缀（3-5 手）：打破 Rapfi 确定性——否则每局同形、看门狗重启后
