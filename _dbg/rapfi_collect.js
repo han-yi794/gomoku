@@ -107,11 +107,15 @@ function checkpointCommit() {
         execSync('git push -q origin HEAD:handoff/nnue-v7', { stdio: 'ignore' });
         console.log(`  ${WORKER}: checkpoint pushed (games=${games}, lines=${totalLines})`);
         return;
-      } catch (e) { /* 并发 worker 推挤——重试 */ }
+      } catch (e) {
+        if (i === 2) console.log(`  ${WORKER}: push attempt ${i + 1} failed: ${(e.stderr ? String(e.stderr).split('\n')[0] : e.message.split('\n')[0])}`);
+        await new Promise(r => setTimeout(r, 3000));   // 失败退避再试
+      }
     }
     console.log(`  ${WORKER}: checkpoint push failed after retries (artifact still carries the labels)`);
   } catch (e) {
-    console.log(`  ${WORKER}: checkpoint commit failed: ${e.message.split('\n')[0]}`);
+    const detail = (e.stderr ? String(e.stderr).split('\n').slice(0, 3).join(' | ') : e.message.split('\n')[0]);
+    console.log(`  ${WORKER}: checkpoint commit failed: ${detail}`);
   }
 }
   for (let g = 0; g < GAMES; g++) {
