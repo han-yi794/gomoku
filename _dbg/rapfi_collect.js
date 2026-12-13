@@ -161,7 +161,17 @@ function checkpointCommit() {
     }
     let result = null;
     let guard = 0;
+    // 2026-12-12: 单局时间上限——极慢 runner 上一局满盘 1500ms 都跑不完（schedule run
+    // 49061497188 三个 worker 全在 330 分钟内没下完第 1 局、零产出）。到点中断本局：
+    // 标签是逐 ply appendFileSync 落盘的，中断也保留已采集部分，artifact 不再是空的。
+    const GAME_T0 = Date.now();
+    const GAME_CAP_MS = +(process.env.GAME_CAP_MS || 45 * 60 * 1000);
     while (!result && guard++ < 250) {
+      if (Date.now() - GAME_T0 > GAME_CAP_MS) {
+        console.log(`  ${WORKER}: game ${g + 1} exceeded ${Math.round(GAME_CAP_MS / 60000)}min at ply ${history.length} - keeping partial labels and stopping`);
+        result = 0;   // 中断本局（非终局）：保留已写标签
+        break;
+      }
       const color = history.length % 2 === 0 ? 1 : 2;
       // 全量 BOARD 设局（单进程自我对播不能靠 TURN——那会把己方着法回发成非法坐标）
       let cmd = 'BOARD\n';
