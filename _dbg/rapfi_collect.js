@@ -84,7 +84,11 @@ function mapLabel(v) {
 }
 function ourFeats(history) {
   const cmd = history.map((m) => `${m[0]},${m[1]}`).join(' ');
-  const out = execSync(`"${CLI}" feat ${cmd}`, { encoding: 'utf8' });
+  // 2026-12-13: 必须带超时——CI 上 gomoku_cli.exe feat 偶发挂住（execSync 无超时 =
+  // 永久卡死），三个时间上限（单局/墙钟/任务）都检查不到 await 内部，worker 只能
+  // 被 330 分钟任务超时割死（run 49130242607 的 b/c 就这么跑了 5.5h）。60s 超时抛错，
+  // 由调用处已有的 try/catch 跳过该标签，循环继续、上限恢复生效。
+  const out = execSync(`"${CLI}" feat ${cmd}`, { encoding: 'utf8', timeout: 60000 });
   const m = out.match(/feat:(.*)/);
   if (!m) throw new Error('feat parse failed');
   return m[1].trim();
