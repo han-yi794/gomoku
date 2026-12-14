@@ -13,43 +13,68 @@ const BUDGET = Number(process.argv[4] || 800);
 const CLI = 'D:/gomoku/native/gomoku_cli.exe';
 const OUT = `D:/gomoku/native/nnue/dump_rapfi_${WORKER}.txt`;
 const SIZE = 15;
+// Rapfi 可执行文件（本地路径；CI 由 nnue-collect 工作流的 sed 重定向到 runner 路径）
+const RAPFI_DIR = 'D:/refs/rapfi/build1sse';
+const RAPFI_EXE = 'D:/refs/rapfi/build1sse/pbrain-rapfi.exe';
 
-const proc = spawn('D:/refs/rapfi/build1sse/pbrain-rapfi.exe', [], {
-  cwd: 'D:/refs/rapfi/build1sse',
-  env: { ...process.env, PATH: 'D:/mingw/mingw64/bin;' + (process.env.PATH || '') },
-});
+let proc = null;
 let buf = '';
 let ebuf = '';
 let waiter = null;
-proc.stdout.on('data', (d) => { buf += d.toString(); onBuf(); });
-proc.stderr.on('data', (d) => { ebuf += d.toString(); onBuf(); });
+let hardKills = 0;
+const HARD_MS = +(process.env.COLLECT_HARD_MS || 120 * 1000);   // 单 think 硬超时
+
+function spawnRapfi() {
+  proc = spawn(RAPFI_EXE, [], {
+    cwd: RAPFI_DIR,
+    env: { ...process.env, PATH: (process.env.PATH || '') },
+  });
+  proc.stdout.on('data', (d) => { buf += d.toString(); onBuf(); });
+  proc.stderr.on('data', (d) => { ebuf += d.toString(); onBuf(); });
+  proc.on('exit', (c) => {
+    // 硬杀路径的退出是预期的；END 后的 code 0 也是正常退出
+    if (c !== 0 && c !== null && hardKills === 0) {
+      console.error(`[rapfi exited ${c}] stdout=${JSON.stringify(buf.slice(-200))} stderr=${JSON.stringify(ebuf.slice(-200))}`);
+      process.exit(1);
+    }
+  });
+  proc.stdin.write('START 15\nINFO rule 0\nINFO timeout_match 86400000\n');
+}
+
 function onBuf() {
   if (!waiter) return;
   const mv = buf.match(/^(\d+),(\d+)\s*$/m);
   if (mv) {
     const evs = [...buf.matchAll(/Eval\s+([+-]?(?:M)?\d+(?:\.\d+)?)/g)];
     const w = waiter; waiter = null;
-    w({ move: [Number(mv[1]), Number(mv[2])], eval: evs.length ? evs[evs.length - 1][1] : null, buf });
+    w({ move: [Number(mv[1]), Number(mv[2])], eval: evs.length ? evs[evs.length - 1][1] : null });
     buf = '';
   }
 }
-proc.on('exit', (c) => {
-    // c===0/null = END 后的正常退出（含 CI 跑完 N 局的正常路径），不是错误
-    if (c !== 0 && c !== null) {
-        console.error(`[rapfi exited ${c}] stdout=${JSON.stringify(buf.slice(-200))} stderr=${JSON.stringify(ebuf.slice(-200))}`);
-        process.exit(1);
-    }
-});
 
-function rapfiThink(cmd, timeoutMs) {
+// think：软超时（budget+25s）之外再挂硬超时。软超时救不了事件环阻塞型死寂，
+// 硬超时直接杀进程重生——该局面由调用方重试（进程重生后棋盘状态由 BOARD 重建）。
+function rapfiThink(cmd, softMs) {
   return new Promise((resolve, reject) => {
     buf = ''; ebuf = '';
     waiter = resolve;
+    proc.stdin.write(`INFO timeout_turn ${BUDGET}\n`);
     proc.stdin.write(cmd);
-    setTimeout(() => { if (waiter) { waiter = null; reject(new Error('rapfi timeout: ' + buf.slice(-150) + ' | ' + ebuf.slice(-150))); } }, timeoutMs);
+    const soft = setTimeout(() => {
+      if (waiter) { waiter = null; reject(new Error('rapfi soft timeout: ' + buf.slice(-120))); }
+    }, softMs);
+    setTimeout(() => {
+      if (!waiter) { clearTimeout(soft); return; }
+      console.error(`  ${WORKER}: hard-kill after ${Math.round(HARD_MS / 1000)}s silence - respawning`);
+      waiter = null;
+      hardKills++;
+      try { proc.kill(); } catch (e) {}
+      clearTimeout(soft);
+      resolve({ hardKilled: true });
+      setTimeout(spawnRapfi, 1500);
+    }, HARD_MS);
   });
 }
-
 function mapLabel(v) {
   const mate = v.match(/^([+-]?)M(\d+)$/);
   if (mate) { const k = Number(mate[2]); return (mate[1] === '-' ? -1 : 1) * (9999999 - k * 8); }
@@ -76,11 +101,7 @@ function fiveRow(board, x, y, c) {
 
 async function main() {
   await new Promise((r) => setTimeout(r, 400));
-  proc.stdin.write('START 15\n');
-  proc.stdin.write('INFO rule 0\n');
-  proc.stdin.write('INFO timeout_match 86400000\n');
-  proc.stdin.write(`INFO timeout_turn ${BUDGET}\n`);
-  proc.stdin.write('INFO max_memory 268435456\n');
+  spawnRapfi();
   await new Promise((r) => setTimeout(r, 800));
 
   // 2026-12-11: timeout-safe writes. run #2 lost 5.5h of work to the job timeout
@@ -181,6 +202,10 @@ function checkpointCommit() {
       history.forEach(([x, y], i) => { cmd += `${x},${y},${i % 2 === 0 ? 1 : 2}\n`; });
       cmd += 'DONE\n';
       const r = await rapfiThink(cmd, BUDGET + 25000);
+      if (r.hardKilled) {
+        if (hardKills >= 3) { console.log(`  ${WORKER}: 3 hard-kills - abandoning game ${g + 1} at ply ${history.length} (partial labels kept)`); result = 0; break; }
+        continue;   // 新进程重试同一 BOARD
+      }
       // 标签：该局面（行棋方视角）的 Rapfi 评估
       const label = r.eval !== null ? mapLabel(r.eval) : null;
       if (label !== null) {

@@ -101,16 +101,16 @@ jobs:
               -e "s#'D:/mingw/mingw64/bin;' + (process.env.PATH || '')#process.env.PATH || ''#g" \
               _dbg/rapfi_collect.js > _dbg/_ci_collect.js
           node --check _dbg/_ci_collect.js
-          node _dbg/_ci_collect.js ${{ matrix.worker }} ${{ inputs.games_per_worker || 60 }} ${{ inputs.budget_ms || 1500 }}
+          timeout 240m node _dbg/_ci_collect.js ${{ matrix.worker }} ${{ inputs.games_per_worker || 60 }} ${{ inputs.budget_ms || 1500 }}
       - name: Upload artifact
-        if: steps.w.outputs.skip == 'false'
+        if: steps.w.outputs.skip == 'false' && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: rapfi-labels-${{ matrix.worker }}
           path: native/nnue/dump_rapfi_${{ matrix.worker }}.txt
           retention-days: 30
       - name: Commit labels back
-        if: inputs.commit_data && steps.w.outputs.skip == 'false'
+        if: always() && inputs.commit_data && steps.w.outputs.skip == 'false' && !cancelled()
         run: |
           git config user.name "nnue-ci[bot]"
           git config user.email "nnue-ci@users.noreply.github.com"

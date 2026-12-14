@@ -79,22 +79,33 @@ struct Move {
 class Board {
 public:
     Board() { reset(); }
-    
+
+    // 位棋盘掩码（2026-12-14 架构改造 Slice 1）：每行 15 bit（x=0..14 → bit 0..14），
+    // 与 cells 数组双轨同步维护（set/makeMove/undo/reset 全部经手）。差分测试
+    // （--gen-check）证明两条路径逐位一致后才允许搜索主路径切到位运算版。
+    static constexpr uint16_t ROW_MASK = 0x7FFF;   // 15 位列掩码
+
     void reset() {
         memset(cells, 0, sizeof(cells));
+        memset(occ_, 0, sizeof(occ_));
         move_count = 0;
         memset(history, 0, sizeof(history));
         current_player = BLACK;
     }
-    
+
     int get(int x, int y) const {
         if (!inBounds(x, y)) return -1;
         return cells[y * BOARD_SIZE + x];
     }
-    
+
     void set(int x, int y, int val) {
+        if (!inBounds(x, y)) return;
         cells[y * BOARD_SIZE + x] = val;
+        if (val == EMPTY) occ_[y] &= (uint16_t)~(1u << x);
+        else occ_[y] |= (uint16_t)(1u << x);
     }
+
+    const uint16_t* occMask() const { return occ_; }
     
     bool inBounds(int x, int y) const {
         return x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE;
@@ -105,6 +116,7 @@ public:
     bool makeMove(int x, int y) {
         if (!inBounds(x, y) || cells[y * BOARD_SIZE + x] != EMPTY) return false;
         cells[y * BOARD_SIZE + x] = current_player;
+        occ_[y] |= (uint16_t)(1u << x);
         history[move_count].pos = Point(x, y);
         history[move_count].player = current_player;
         move_count++;
@@ -117,6 +129,7 @@ public:
         move_count--;
         const Move& last = history[move_count];
         cells[last.pos.y * BOARD_SIZE + last.pos.x] = EMPTY;
+        occ_[last.pos.y] &= (uint16_t)~(1u << last.pos.x);
         current_player = last.player;
     }
     
@@ -151,6 +164,7 @@ public:
     
 private:
     uint8_t cells[TOTAL_CELLS];
+    uint16_t occ_[BOARD_SIZE] = {0};   // 位棋盘掩码（与 cells 同步；见顶部注释）
     Move history[TOTAL_CELLS];
     int move_count;
     int current_player;
@@ -167,6 +181,11 @@ int64_t evaluatePosition(const Board& board);
 #ifdef GOMOKU_QMS_CHECK
 // 候选排序分融合版 vs 旧函数链的逐位差分测试（0 = 一致）
 int qmsVerify(int games, int seed);
+#endif
+
+#ifdef GOMOKU_GEN_CHECK
+// 候选过滤差分：occ 双轨一致 + 位运算膨胀近子集 vs 旧逐格扫描（0 = 一致）
+int genVerify(int games, int seed);
 #endif
 
 // ============= 候选点生成 =============

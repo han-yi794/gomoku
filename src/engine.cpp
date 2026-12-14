@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
-#ifdef GOMOKU_QMS_CHECK
+#if defined(GOMOKU_QMS_CHECK) || defined(GOMOKU_GEN_CHECK)
 #include <random>
 #include <vector>
 #endif
@@ -994,6 +994,99 @@ static std::atomic<int64_t> g_profScanNs{0};
 static std::atomic<int64_t> g_profSortNs{0};
 #endif
 
+// 位运算邻域膨胀（半径 NEIGHBOR_RADIUS）：两遍分解——先行内水平膨胀（左右各 R 格），
+// 再跨行垂直膨胀（上下各 R 行）。平移重叠覆盖完整的 (2R+1)² 窗口，与「逐格查 25
+// 邻域」等价；越界位移被 ROW_MASK 截断（无回绕）。--gen-check 差分验证逐位一致。
+static void computeNearMask(const Board& board, uint16_t* near) {
+    const uint16_t* occ = board.occMask();
+    uint16_t hd[BOARD_SIZE];
+    for (int y = 0; y < BOARD_SIZE; y++) {
+        uint16_t r = occ[y] & Board::ROW_MASK;
+        uint16_t d = r;
+        for (int s = 1; s <= NEIGHBOR_RADIUS; s++) {
+            d |= (uint16_t)(r << s);
+            d |= (uint16_t)(r >> s);
+        }
+        hd[y] = (uint16_t)(d & Board::ROW_MASK);
+    }
+    for (int y = 0; y < BOARD_SIZE; y++) {
+        uint16_t n = hd[y];
+        for (int s = 1; s <= NEIGHBOR_RADIUS; s++) {
+            if (y - s >= 0) n |= hd[y - s];
+            if (y + s < BOARD_SIZE) n |= hd[y + s];
+        }
+        near[y] = n;
+    }
+}
+
+#ifdef GOMOKU_GEN_CHECK
+// gen-check：候选过滤差分（2026-12-14 架构改造 Slice 1）。
+// 两个不变量逐局面验证（随机对局、每手后）：
+//   (a) occ_ 掩码与 cells 数组逐位一致（双轨维护不变式）；
+//   (b) 位运算膨胀的近子集 == 旧「逐格查 (2R+1)² 窗口」的近子集（含顺序）。
+// 0 不一致才允许搜索主路径走位运算版。
+int genVerify(int games, int seed) {
+    std::mt19937 rng((unsigned)seed * 747796405u + 2891336453u);
+    int mismatches = 0;
+    for (int g = 0; g < games; g++) {
+        Board board;
+        board.reset();
+        const int plies = 4 + (int)(rng() % 40);
+        for (int p = 0; p < plies; p++) {
+            // 随机合法手（近子空格中选）
+            std::vector<std::pair<int, int>> cells;
+            for (int y = 0; y < BOARD_SIZE; y++)
+                for (int x = 0; x < BOARD_SIZE; x++) {
+                    if (board.get(x, y) != EMPTY) continue;
+                    for (int dy = -2; dy <= 2 && cells.size() < 64; dy++)
+                        for (int dx = -2; dx <= 2; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            int nx = x + dx, ny = y + dy;
+                            if (board.inBounds(nx, ny) && board.get(nx, ny) != EMPTY) { cells.emplace_back(x, y); dx = 99; break; }
+                        }
+                }
+            if (cells.empty()) break;
+            const auto& c = cells[rng() % cells.size()];
+            board.makeMove(c.first, c.second);
+            // (a) occ 双轨一致
+            const uint16_t* occ = board.occMask();
+            for (int y = 0; y < BOARD_SIZE; y++) {
+                for (int x = 0; x < BOARD_SIZE; x++) {
+                    const bool occBit = (occ[y] >> x) & 1u;
+                    const bool arrBit = board.get(x, y) != EMPTY;
+                    if (occBit != arrBit) {
+                        if (mismatches < 8) std::fprintf(stderr, "[gen-check] occ mismatch g%d ply%d (%d,%d) occ=%d arr=%d\n", g, p, x, y, (int)occBit, (int)arrBit);
+                        mismatches++;
+                    }
+                }
+            }
+            // (b) 近子集一致（旧逐格扫描 vs 位运算膨胀，逐行逐位比）
+            uint16_t nearNew[BOARD_SIZE];
+            computeNearMask(board, nearNew);
+            for (int y = 0; y < BOARD_SIZE; y++) {
+                uint16_t ref = 0;
+                for (int x = 0; x < BOARD_SIZE; x++) {
+                    if (board.get(x, y) != EMPTY) continue;
+                    bool near = false;
+                    for (int dy = -NEIGHBOR_RADIUS; dy <= NEIGHBOR_RADIUS && !near; dy++)
+                        for (int dx = -NEIGHBOR_RADIUS; dx <= NEIGHBOR_RADIUS && !near; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            int nx = x + dx, ny = y + dy;
+                            if (board.inBounds(nx, ny) && board.get(nx, ny) != EMPTY) near = true;
+                        }
+                    if (near) ref |= (uint16_t)(1u << x);
+                }
+                if (ref != nearNew[y]) {
+                    if (mismatches < 8) std::fprintf(stderr, "[gen-check] near mismatch g%d ply%d row%d ref=%04x new=%04x\n", g, p, y, ref, nearNew[y]);
+                    mismatches++;
+                }
+            }
+        }
+    }
+    return mismatches;
+}
+#endif
+
 std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoot) {
 #ifdef GOMOKU_PROF_GEN
     const auto profT0 = std::chrono::steady_clock::now();
@@ -1023,28 +1116,23 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
         enemyBase.score = evaluatePatterns(board, enemy, &enemyBase.four, &enemyBase.open3, &enemyBase.closed3);
     }
     
-    // 1. 邻域过滤：只考虑已有棋子附近的空位
-    for (int y = 0; y < BOARD_SIZE; y++) {
-        for (int x = 0; x < BOARD_SIZE; x++) {
-            if (board.get(x, y) != EMPTY) continue;
-// 检查是否在已有棋子的半径 NEIGHBOR_RADIUS 内
-            bool nearStone = false;
-            for (int dy = -NEIGHBOR_RADIUS; dy <= NEIGHBOR_RADIUS && !nearStone; dy++) {
-                for (int dx = -NEIGHBOR_RADIUS; dx <= NEIGHBOR_RADIUS && !nearStone; dx++) {
-                    if (dx == 0 && dy == 0) continue;
-                    int nx = x + dx, ny = y + dy;
-                    if (board.inBounds(nx, ny) && board.get(nx, ny) != EMPTY) {
-                        nearStone = true;
-                    }
-                }
-            }
-            
-            if (nearStone) {
-                Move m;
-                m.pos = Point(x, y);
-                m.player = board.getPlayer();
-                m.score = quickMoveScore(board, x, y, ownBase, enemyBase);
-                candidates.push_back(m);
+    // 1. 邻域过滤（位运算版，2026-12-14）：膨胀掩码 → 只枚举「近子空格」。
+    // 迭代顺序与原逐格扫描一致（y 升序、同行 x 升序——ctz 取最低置位），
+    // 故 stable_sort 的稳定序与旧实现逐位相同。差分证据：--gen-check。
+    {
+        uint16_t near[BOARD_SIZE];
+        computeNearMask(board, near);
+        const uint16_t* occ = board.occMask();
+        for (int y = 0; y < BOARD_SIZE; y++) {
+            uint16_t m = (uint16_t)(near[y] & ~occ[y] & Board::ROW_MASK);
+            while (m) {
+                const int x = __builtin_ctz(m);
+                m &= m - 1;
+                Move mv;
+                mv.pos = Point(x, y);
+                mv.player = board.getPlayer();
+                mv.score = quickMoveScore(board, x, y, ownBase, enemyBase);
+                candidates.push_back(mv);
             }
         }
     }

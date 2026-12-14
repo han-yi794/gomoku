@@ -11,7 +11,9 @@ fs.writeFileSync('D:/gomoku/_dbg/_ci_collect_test.js', s);
 const checks = [
   [GWS + '/_ci_rapfi/Rapfi/build/pbrain-rapfi', 'rapfi exe path'],
   [GWS + '/_dbg/gomoku_cli_ci', 'cli path'],
-  ["cwd: '" + GWS + "/_ci_rapfi/Rapfi/build'", 'cwd'],
+  ["RAPFI_DIR = '" + GWS + "/_ci_rapfi/Rapfi/build'", 'RAPFI_DIR rewrite'],
+  ["RAPFI_EXE = '" + GWS + "/_ci_rapfi/Rapfi/build/pbrain-rapfi'", 'RAPFI_EXE rewrite'],
+  ['cwd: RAPFI_DIR', 'cwd uses the constant'],
   ['D:/gomoku', 'STALE D:/gomoku (must be absent!)'],
   ['mingw64', 'STALE mingw path (must be absent!)'],
   ['.exe', 'STALE .exe (must be absent!)'],

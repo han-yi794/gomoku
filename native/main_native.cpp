@@ -203,6 +203,23 @@ int main(int argc, char** argv) {
     }
 #endif
 
+// gen-check：候选过滤差分（occ 双轨 + 位运算膨胀近子集，仅插桩构建）
+#ifdef GOMOKU_GEN_CHECK
+    if (cmd == "gen-check") {
+        int games = 300;
+        int seed = 1;
+        for (int i = 2; i < argc; i++) {
+            const std::string a = argv[i];
+            if (a == "--games" && i + 1 < argc) games = std::atoi(argv[++i]);
+            else if (a == "--seed" && i + 1 < argc) seed = std::atoi(argv[++i]);
+            else { std::fprintf(stderr, "bad argument: %s\n", a.c_str()); return 1; }
+        }
+        const int mismatches = genVerify(games, seed);
+        std::printf("gen-check: games=%d seed=%d mismatches=%d\n", games, seed, mismatches);
+        return mismatches == 0 ? 0 : 2;
+    }
+#endif
+
     if (cmd == "nnue-check") {
         int moves = 200;
         int seed = 1;
