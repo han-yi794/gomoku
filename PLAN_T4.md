@@ -1,0 +1,93 @@
+# PLAN_T4 — alpha-beta 剪枝族移植（下一阶段设计，2026-12-16）
+
+> 立项依据：PLAN_T3 §8（候选生成线的两个负结果已归档，剩余墙钟大头在 negamax 遍历）+
+> AGENTS.md 决策记录「下一批候选：Rapfi 的 futility/move-count 剪枝 ~121+107 elo」。
+> 本文只做设计与门禁方案；**20s 决胜 A/B 跑完之前不动代码**（计时测量不可并行）。
+
+## 1. 为什么是这条线
+
+- PLAN_T3 实测：候选生成只占墙钟 ~28%，且其中可省的只剩 5-8%（低于门禁，已收手）。
+- 真正量级差在**节点数**：Rapfi d38/3.8M 节点/7.5s vs 我方 d10（裁判位）。我方每节点更贵，
+  剪枝带来的边际深度收益比 Rapfi 更大。
+- 我方 `negamax` 的结构（engine.cpp L1816 起）恰好是剪枝的最佳宿主：
+  **根层 L2060-2076 就是纯 null-window（`-negamax(-WIN-1, -best-1, ...)`）——每个内部节点都是
+  cut node**，Rapfi 里 `!PvNode` 的条件在我方几乎恒成立。
+
+## 2. Rapfi 的精确公式（freestyle 规则 = RULE_NB[0]，`D:/refs/rapfi/Rapfi/search/ab/`）
+
+| 剪枝 | elo（Rapfi 自注） | 条件与公式 |
+|---|---|---|
+| **Step 8 子节点 futility** | ~121 | `!PvNode && eval < MATE_IN_MAX_PLY && beta > MATED_IN_MAX_PLY && eval - futilityMargin(depth-1, cutNode&&!ttHit, improving) >= beta && !(双方双 block4 模式)` → `return eval` |
+| **Step 12 move-count** | ~107 | `!RootNode && !db.checkChild && bestValue > MATED_IN_MAX_PLY` → `if (moveCount >= futilityMoveCount(depth, improving)) continue` |
+| **Step 7 razoring + VCF** | ~68 | `!PvNode && (alpha < MATE_IN_MAX_PLY \|\| !ttHit) && eval + razorMargin(depth) < alpha` → `return vcfsearch(alpha, alpha+1)` |
+| trivial 剪枝 | ~2 | `mt.trivial && depth < TRIVIAL_PRUN_DEPTH` → `continue` |
+| null move | ~3 | `!PvNode && !oppo4 && !skipMove && eval >= beta && staticEval >= beta + nullMoveMargin(depth)` |
+
+参数（`parameter.h`，freestyle 列）：
+
+```
+FutilityScale[0]=68, FutilityNoTTPenalty[0]=16
+futilityMargin(d, noTT, imp) = max((68 - 16*noTT) * (d - imp), 0)          // d 为 Depth（float）
+futilityMoveCount(d, imp)     = (3 + int(pow(max(d,0), 1.30))) / (2 - imp) // 整数 depth
+razorMargin(d)                = d < 2.6 ? max(0.17*d*d + 15*d + 11, 0) : INFINITE
+NMM: NMMDepth=6, NMMSlope=24, NMMFloor=277, NMMHeadroom=38                // null move, d>=6 才启用
+```
+
+（`Depth` 在 Rapfi 里是 float；`futilityMargin` 的 `d - improving` 即"剩余 depth 打折 1 ply"。）
+
+## 3. 我方引擎的挂钩点与语义映射（src/engine.cpp）
+
+| Rapfi 概念 | 我方对应 | 位置 |
+|---|---|---|
+| `!PvNode`（内部 cut 节点） | `depth < g_maxDepth`（与 `generateCandidates(..., isRoot)` 同源） | negamax L1186/L1219 |
+| `bestValue > MATED_IN_MAX_PLY`（已找到非败着） | `bestScore > LOSS_SCORE_CEIL`（L719 的败带上界） | move 循环 L1240 起 |
+| 根节点 | `depth >= g_maxDepth`（根层单独在 findBestMove 里，**不剪**） | L2060-2076 |
+| `eval`（子节点静态评估） | **NNUE 路径**：累加器 push/pop 已增量维护 → 前传可得；**古典路径**：`evaluatePosition` 全盘扫描太贵 → 不启用 futility | L1245/L1260 push/pop；L1205 叶子评估 |
+| VCF（razoring 的兜底） | 已有 `vcfSearch`（L1382），限小预算复用 | — |
+| TT hit 的 `cutNode && !ttHit` | 我方 TT probe L1209-1216 已能给出 `tt.hit` | — |
+| `improving` | 我方无静态 eval 栈 → **先用 `improving=0`（更保守的 margin）**，不新增状态 | — |
+| post-scan / 深证复用 negamax | 用 `ctx().inPostScan` 守卫（与现有时序逻辑同源），探针路径不剪 | L126、L2294 |
+
+**尺度重标定（关键）**：Rapfi 的 eval 是百级（margin 68×depth），我方是百万级。
+先测我方 eval 的「每 ply 典型分差」分布（`eval` 子命令在 8 个基准位各采 200 个叶子），
+以 `FutilityScale_ours = round(68 × typical_swing_ours / typical_swing_rapfi 同量级)` 起步，
+再用深度量尺回归——**margin 设太小会把"略优"当"必胜"到处剪，深度虚高但棋力掉**。
+
+## 4. 分片与门禁（每片独立可回退；全部在安静机器、A/B 出结果之后）
+
+| 片 | 内容 | 预期 | 风险 |
+|---|---|---|---|
+| **P1** | move-count 剪枝：move 循环里 `moveCount >= (3 + d^1.3)/(2-imp)` 且 `bestScore > LOSS_SCORE_CEIL` 且该手 `score < FORCING_FLOOR`（只剪安静手，与威胁收缩同源）时 `continue` | 安静节点 40-60 候选 → ~10-18，节点数 −5~15% | 中（可能藏 refutation） |
+| **P2** | razoring-with-VCF：null-window 节点上 `eval + razorMargin(d) < alpha` 且非败带 → `vcfSearch` 小预算证杀，证不出再按 eval 返回 | 大（我方 VCF 现成、语义保守） | 中（VCF 预算吃 Depth） |
+| **P3** | 子节点 futility（仅 NNUE 路径）：需要 per-node 静态 eval + TT hit 判据 + 尺度标定 | 大（~121 elo 族） | 高（假胜风险最直接） |
+| **P4** | trivial 剪枝 + LMR（需要 reduction LUT：`r = LUT[d] * LUT[moveCount]`） | 中 | 高 |
+
+**每片测量门（顺序固定）**：
+1. `gen-check`/`qms-check` 不适用（不动生成），但必须跑一遍确认无副作用（回归不变量）；
+2. `depth_bench`（8 位 × 10s）相对**同机器状态基线**：深度总量 ≥ +3% 才继续，≤0 直接回退；
+3. `nps` 1×10s 记录；
+4. 18 夹具 + offense 9 项 + `test_loss_claims` / `test_diagonal_defense` 语义测试
+   （假胜/假败的直接探针——**任一红即回退，不许"先记下再说"**）；
+5. 漂移项按 AGENTS.md 协议逐项对手侧深核验（两个评估器一致才算真值）；
+6. 过完 1-5 才谈小样本对局（每片 ≥20 局 20s 或复用 A/B 框架）。
+
+**止损规则**：任一片达到第 4 步红、或第 2 步 ≤0、或第 6 步对局不占优 → 该片整体回退并归档负结果（同 PLAN_T3 的留痕格式）。
+
+## 5. 执行前置（现在缺的东西）
+
+1. **A/B 结果**（20s 决胜，~9h）：v8 默认启用是否正确的前提，也是"发布态不应再动"的边界；
+2. **基线数据**：A/B 结束后，同机器状态跑 `depth_bench` 8 位 × 10s + `nps` 作为 P1 的对照基线
+   （机器计时态必须记录，§20.2 的教训）；
+3. **败带回归集**：现只有 `test_loss_claims` 两条语义测试，假胜探针太薄——先把 §17/§19 的
+   已知败局（m8/m10/m12/m13 及 n15/n17 败带）固化成 `_dbg/losband_regression.js`
+   （每局面：引擎必须报败 / 必须不假报胜），P3 的硬门禁。
+
+## 6. 风险
+
+1. **假胜/假败直穿 loss-claim 语义**：剪枝在 refutation 之前命中 → 引擎把败局报成和棋。
+   P3 风险最高，放最后并配第 5.3 项的败带回归集。
+2. **null-window 放大 futility 触发面**：我方内部节点窗口极窄（beta≈alpha），
+   `eval - margin >= beta` 比 Rapfi 的 PV 节点更常成立——收益更大，误剪也更快。
+3. **与威胁收缩/b3/b4 探针的耦合**：探针依赖完整候选集做杀距比较；剪枝只发生在内部节点，
+   但 post-scan/深证复用 negamax → `ctx().inPostScan` 必须守卫。
+4. **工时**：P1 ~1h（含门禁）、P2 ~2h、P3 ~3h、P4 ~2h；总计约一个夜班，失败任一片即缩范围。
