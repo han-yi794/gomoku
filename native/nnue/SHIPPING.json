@@ -1,0 +1,10 @@
+{
+  "_comment": "发布用 NNUE 权重的钉住文件（2026-12-16 立）。src/nnue_weights.h（build/dist/docs 三靶的唯一真源）必须逐位等于这里指定的 bin——nnue-train 的候选提交不得改变本文件，发布时才改。_dbg/preship_check.js 与 CI weights-pin 工作流据此校验。",
+  "release": "20261216a",
+  "weights": "nnue_v8.bin",
+  "sha256": "8f8cad14f62ce02493010d6ccf74d4bfcb3bf6452dd6e13e9456d1d404a0ec09",
+  "bytes": 3252,
+  "previous_release": "20261212a",
+  "previous_weights": "nnue_v6.bin（20261210a/20261212a 的 wasm 实际嵌的一直是它——发布记录曾误记为 v8，见 HANDOFF §21.2）",
+  "notes": "v8 = 全部 v8 A/B 判定（2s 8:1+1D、5s 6:0+4D、20s 23 局 13:6+4D）所用的网络。改这个文件 = 一次真正的发布，必须重跑 _dbg/preship_check.js 并走完发布流程。"
+}

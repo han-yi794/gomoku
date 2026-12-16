@@ -22,8 +22,25 @@ M.onRuntimeInitialized = function () {
   M._aiMove();
   const scoreClassical = Number(M._wasmGetLastSearchScore());
   console.log('docs smoke: classical-path score = ' + scoreClassical);
+  // 2026-12-16：旧判据（"default != classical"）太弱——古典路径自身随时序漂移也会分异，
+  // 20261210a 的 v6 冒充 v8 就是这么漏过去的。真正的门禁交给 _dbg/preship_check.js --fingerprint
+  // （三靶权重一致性 + 对钉住网络/上一版网络的行为指纹）。冒烟流程要求安静机器，与此一致。
   if (score === scoreClassical && score === 0) { console.log('WARN: both zero -- eval path inactive?'); ok = false; }
-  console.log(ok ? '=== docs smoke OK ===' : '=== docs smoke SUSPECT ===');
-  process.exit(ok ? 0 : 1);
+  console.log(ok ? '=== docs smoke OK (browser-target smoke) ===' : '=== docs smoke SUSPECT ===');
+  process.exitCode = ok ? 0 : 1;
 };
 setTimeout(() => { console.error('docs smoke: runtime init timeout'); process.exit(1); }, 20000);
+
+// 权重门禁（三靶一致性 + 行为指纹）：发布冒烟的一部分
+setTimeout(() => {
+  const { spawnSync } = require('child_process');
+  const path = require('path');
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'preship_check.js'), '--fingerprint'], { encoding: 'utf8' });
+  process.stdout.write(r.stdout || '');
+  if (r.status !== 0) {
+    console.log('=== docs smoke FAILED: weight fingerprint gate ===');
+    process.exit(1);
+  }
+  console.log('=== docs smoke + weight fingerprint OK ===');
+  process.exit(0);
+}, 30000);

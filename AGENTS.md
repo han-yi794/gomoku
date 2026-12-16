@@ -29,6 +29,11 @@
 
 ## 发布流程（GitHub Pages）
 
+0. **权重门禁（2026-12-16 起必做，安静机器）**：`node _dbg/preship_check.js --fingerprint`
+   —— 校验 `native/nnue/SHIPPING.json`（发布权重钉住）→ `src/nnue_weights.h`（三靶唯一真源）
+   → 构建号一致，并对 `build/gomoku.js` 与 `docs/gomoku.js` 做行为指纹（必须等于钉住网络，
+   且不得等于上一版发布网络）。不过就说明「测试一套、发货另一套」，禁止发布。
+   （CI weights-pin 工作流每次推送都会跑不含指纹的那几项；main 上失败即硬阻断。）
 1. `./package.ps1`
 2. 同步 `dist\{index.html, gomoku.js, fonts, .nojekyll}` → `docs/`
 3. 若构建号变化，重生成子版本页（保持历史引擎不动）：
@@ -63,6 +68,11 @@ v8 选 (9,6) 预挡，古典 20s 深证实值白(9,6)后黑 +3.2 万 vs 白(9,7)
    取多重复的模式值。
 4. **夹具漂移的裁决**：以对手侧深搜（古典 + 新旧权重各一遍，20s）为准，两个评估器一致才算"真值"；
    不一致或只有一方更优 → 不改夹具，先查引擎。
+
+**发布权重钉住（native/nnue/SHIPPING.json，2026-12-16 立）**：`src/nnue_weights.h` 承载发布态权重，
+而 nnue-train 会用新候选覆盖它——所以发布用的那份权重必须另有钉住：SHIPPING.json 记录
+（release / weights / sha256）。改它 = 一次真正的发布；nnue-train 的候选提交不得改它。
+发货前三靶一致性由 `_dbg/preship_check.js` 校验（见发布流程第 0 步）。
 
 ## NNUE 流水线（GitHub Actions，2026-12-11）
 

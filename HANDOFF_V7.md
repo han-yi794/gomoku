@@ -459,3 +459,20 @@ v8 vs 当前古典（含 b4 证劣扩展），20s 档分块累积 23 局：**NNU
 - **刀尖局面不能当指纹位**：m12/m13/n13 的分数本身随时序漂移，取多重复的模式值；
   ply7-g2 / ply8-g2 / m10 / n15 / n17 稳定可辨。
 
+
+### 21.5 防再犯的工程固化（2026-12-16）
+
+- **根因不止是"忘了改"**：nnue-train 工作流（.github/workflows/nnue-train.yml 第 86-92 行）
+  会把新训候选写进 `src/nnue_weights.h` 并推送——发布态权重只靠这一个文件承载，随时可被
+  下一次训练覆盖，且历史上从无任何检查盯着"头文件 == 发布网络"。
+- **钉住**：`native/nnue/SHIPPING.json`（release/weights/sha256）成为发布权的唯一声明；
+  nnue-train 的候选提交不得改它，改它 = 一次真正的发布。
+- **门禁**：`_dbg/preship_check.js [--fingerprint]`——四项检查：① 钉住 bin 的 sha256；
+  ② `src/nnue_weights.h` 内嵌数组与钉住 bin 逐位一致（**这条就是当年能抓住 v6 事故的检查**）；
+  ③ index.html 与 docs/index.html 构建号一致；④（加 --fingerprint，需安静机器）
+  `build/gomoku.js` 与 `docs/gomoku.js` 的行为指纹必须等于钉住网络、且不得等于上一版网络（v6）。
+  已写入 AGENTS.md 发布流程第 0 步。
+- **CI 守卫**：`.github/workflows/weights-pin.yml` 每次推送跑不含指纹的检查；main 上失败即硬阻断，
+  其它分支（nnue-train 候选头）只报告。
+- **冒烟换判据**：`_dbg/smoke_docs.js` 末尾改为调用 `preship_check.js --fingerprint`——
+  旧判据"default 分数 != classical 分数"太弱（古典自身随时序漂移也分异），v6 冒充 v8 正因此漏网。

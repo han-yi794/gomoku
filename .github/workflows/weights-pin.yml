@@ -1,0 +1,36 @@
+name: weights-pin
+
+# 发布权重钉住不变量守卫（2026-12-16 立，HANDOFF V7 §21.2 事故的固化）。
+# 20261210a/20261212a 的 wasm 实际内嵌 v6 而发布记录写 v8：所有 -DGOMOKU_WITH_NNUE 构建共用的
+# src/nnue_weights.h 从 c9e8d31 起就是 v6，且 nnue-train 会用新候选覆盖它。本工作流在每次推送时
+# 校验「钉住 bin ↔ src/nnue_weights.h ↔ 构建号」三者一致，防止再犯。
+#
+# 分支策略：main（Pages 发布分支）上失败 = 硬阻断；其它分支（含 nnue-train 提交候选头的
+# handoff/nnue-v7）失败只报告不阻断——候选头与钉住不一致是预期状态。
+on:
+  push:
+    branches: [main, handoff/nnue-v7]
+  workflow_dispatch:
+
+jobs:
+  pin-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify shipping pin <-> embedded header <-> build id
+        run: node _dbg/preship_check.js
+        continue-on-error: ${{ github.ref_name != 'main' }}
+      - name: Announce the result
+        if: ${{ always() }}
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "weights-pin OK on ${{ github.ref_name }} (hard gate only on main)"
+          else
+            echo "weights-pin mismatch on ${{ github.ref_name }}: src/nnue_weights.h != native/nnue/SHIPPING.json"
+            echo "  - on main: this is a hard failure -- do not publish"
+            echo "  - elsewhere: expected when nnue-train committed a candidate header"
+          fi
