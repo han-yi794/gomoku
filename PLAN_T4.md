@@ -78,9 +78,11 @@ NMM: NMMDepth=6, NMMSlope=24, NMMFloor=277, NMMHeadroom=38                // nul
 1. **A/B 结果**（20s 决胜，~9h）：v8 默认启用是否正确的前提，也是"发布态不应再动"的边界；
 2. **基线数据**：A/B 结束后，同机器状态跑 `depth_bench` 8 位 × 10s + `nps` 作为 P1 的对照基线
    （机器计时态必须记录，§20.2 的教训）；
-3. **败带回归集**：现只有 `test_loss_claims` 两条语义测试，假胜探针太薄——先把 §17/§19 的
-   已知败局（m8/m10/m12/m13 及 n15/n17 败带）固化成 `_dbg/losband_regression.js`
-   （每局面：引擎必须报败 / 必须不假报胜），P3 的硬门禁。
+3. **败带回归集（已就位）**：`_dbg/scoreband_check.js`（commit dfd7323）——给 bench 18 个
+   夹具加「分数带」断言（MATE_W/MATE_L ≥ 9999743，与 engine.cpp 的 WIN_SCORE_FLOOR 同源；
+   ADV_W/ADV_L 评估级；EVEN ±0.1M），期望表与 bench 记录分数逐一核对过，`--selftest` 零 CPU
+   自检分类逻辑。原 `test_loss_claims` 的两条语义测试之外，这就是假胜/假败的探针：
+   **P1-P4 每片过完第 4 步就要跑一次**（20s 预算），带漂移即回退。
 
 ## 6. 风险
 
