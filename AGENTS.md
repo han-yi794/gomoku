@@ -12,7 +12,7 @@
 - **新机装 emsdk 的坑（2026-11-17）**：某 Windows 环境里 `emsdk install` 的逐个 move 对同一文件确定性 `WinError 5`（解压本身没问题）——绕法：`zipfile` 手动解包（strip zip 里的 `install/` 前缀 → `D:\emsdk\upstream\`，再写 `.emsdk_version` 内容为工具名），然后 `emsdk activate latest` 即认账。
 - **git 身份**已在仓库局部配置（han-yi794），直接 `git commit` 即可。
 - **网络不稳**：命令失败先重试（TLS reset 常见）；探测用普通 `curl.exe -sS`（`-4`/部分 raw 主机可能因 schannel 报 TLS 错）。
-- 本仓库**即发布仓库**：`han-yi794/gomoku`（public，Apache-2.0）。`main` = 源码树 + `docs/`（GitHub Pages 服务目录，Pages 配置 = `main:/docs`）。试玩 URL：根、`/v1030/`、`/v1018/`。
+- 本仓库**即发布仓库**：`han-yi794/gomoku`（public，Apache-2.0）。`main` = 源码树；**`docs/`（GitHub Pages 服务目录）在工作分支 `handoff/nnue-v7` 上——Pages 配置 = `handoff/nnue-v7:/docs`（2026-12-16 用 `gh api repos/han-yi794/gomoku/pages` 核实；文档此前误记为 main，按错的推 main 会静默不发布）**。试玩 URL：根、`/v1030/`、`/v1018/`。
 - 旧的 `D:\gomoku-pages` 已退役（内容已并入本仓库，**不要再推送它**）。
 - `build/` 构建产物**随仓库提交**（克隆即开发）；重建后请把 `build/gomoku.js`、`build/gomoku.wasm` 一起提交。
 
@@ -40,7 +40,7 @@
    - `docs/v1030/index.html`：把 `'<buildid>'` → `'<buildid>（引擎 10.30）'`
    - `docs/v1018/index.html`：把 `'<buildid>'` → `'<buildid>（引擎 10.18）'`
    - 两者同时把 `url('fonts/` → `url('../fonts/`
-4. `git add -A && git commit && git push origin main`
+4. `git add -A && git commit && git push origin handoff/nnue-v7`（**Pages 只服务工作分支**；推 main 不会更新线上）
 5. 等 Pages：轮询 `gh api repos/han-yi794/gomoku/pages/builds/latest`（commit=刚推 sha 且 status=built）
 6. 核对线上：逐字节对照（`curl.exe -sS -o NUL -w "%{http_code} %{size_download}"`）+ 真浏览器冒烟（build 号、字体、落子、控制台 0 错）
    - 注意：部署切换窗口内 CDN（Fastly）可能残留旧 404/503（响应头 `Age` 可辨）——**下一次部署或缓存过期自愈**，不要据此误判仓库内容（用 `git cat-file -s` 或 `raw.githubusercontent.com` 核对）。

@@ -5,6 +5,7 @@
   "sha256": "8f8cad14f62ce02493010d6ccf74d4bfcb3bf6452dd6e13e9456d1d404a0ec09",
   "bytes": 3252,
   "previous_release": "20261212a",
+  "previous_weights_file": "nnue_v6.bin",
   "previous_weights": "nnue_v6.bin（20261210a/20261212a 的 wasm 实际嵌的一直是它——发布记录曾误记为 v8，见 HANDOFF §21.2）",
   "notes": "v8 = 全部 v8 A/B 判定（2s 8:1+1D、5s 6:0+4D、20s 23 局 13:6+4D）所用的网络。改这个文件 = 一次真正的发布，必须重跑 _dbg/preship_check.js 并走完发布流程。"
 }

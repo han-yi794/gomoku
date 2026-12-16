@@ -85,7 +85,9 @@ if (wantFp) {
     return out;
   };
   const ship = nativeScores(true);
-  const prevPath = R + 'native/nnue/nnue_v6.bin';
+  // 「上一版发布网络」从钉住文件读（勿写死：下次发布会变成 v8）
+  const prevName = (pin.previous_weights_file || '').trim();
+  const prevPath = prevName ? R + 'native/nnue/' + prevName : '';
   const prev = fs.existsSync(prevPath) ? nativeScores(prevPath) : null;
   console.log('  reference (pinned ' + pin.weights + '): [' + ship.join(', ') + ']');
   if (prev) console.log('  reference (previous v6)      : [' + prev.join(', ') + ']');
