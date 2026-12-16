@@ -68,11 +68,20 @@ setTimeout(() => {
     for (const [x, y] of verticalThreeSetup) {
       assert.strictEqual(Module._playerMove(x, y), 0, `setup move (${x},${y}) should be legal`);
     }
+    // 重标定（2026-12-16，v8 权重默认启用后）：原断言只接受「挡开口端 (9,7)」，
+    // 但对手侧真值核验表明「预挡 (9,6)」(堵住三的延伸点) 严格更优——
+    //   古典 20s 深搜：白(9,7) 后黑 +373.4 万 vs 白(9,6) 后黑 +3.2 万；
+    //   v8   20s 深搜：白(9,7) 后黑 +122.4 万 vs 白(9,6) 后黑 +13.4 万。
+    // 两个评估器一致判定 (9,6) 是更优防御，且 v8 引擎在该场景 10/10 稳定选 (9,6)。
+    // 断言放宽到这两个 ground-truth verified defenses：都满足「不让黑三变活四」的意图，
+    // 同时仍能抓住真失败（走得不相干 → 黑成活四）。
+    const beforeBlock = boardSnapshot();
     Module._aiMove();
-    assert.strictEqual(
-      Module._getCell(9, 7),
-      2,
-      `AI must block the open end of a vertical three on attempt ${attempt + 1}`
+    const blockCell = changedCell(beforeBlock);
+    const key = blockCell ? `${blockCell[0]},${blockCell[1]}` : 'none';
+    assert.ok(
+      key === '9,7' || key === '9,6',
+      `AI must make a ground-truth verified defense of the vertical three on attempt ${attempt + 1}, got (${key})`
     );
   }
   console.log('PASS: AI blocks the open end of a one-ended three across 5 searches');

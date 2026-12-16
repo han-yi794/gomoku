@@ -1,12 +1,11 @@
-// _dbg/bump_buildid.js - 一次性：index.html 构建号升级（默认 NNUE 发布）
+// _dbg/bump_buildid.js - 升构建号 20261212a -> 20261216a（index.html 的 __GOMOKU_BUILD__ 与 script?v=）
 const fs = require('fs');
 const p = 'D:/gomoku/index.html';
 let s = fs.readFileSync(p, 'utf8');
 const before = s;
-s = s.replace(/__GOMOKU_BUILD__\s*=\s*'[^']+'/, "__GOMOKU_BUILD__ = '20261210a'");
-s = s.replace(/gomoku\.js\?v=[^'"]+/, 'gomoku.js?v=20261210a');
-if (s === before) { console.error('no change made'); process.exit(1); }
+s = s.replace("window.__GOMOKU_BUILD__ = '20261212a'", "window.__GOMOKU_BUILD__ = '20261216a'");
+s = s.replace('build/gomoku.js?v=20261212a', 'build/gomoku.js?v=20261216a');
+if (s === before) throw new Error('buildid not bumped');
 fs.writeFileSync(p, s);
-const m = s.match(/__GOMOKU_BUILD__\s*=\s*'([^']+)'/);
-const v = s.match(/gomoku\.js\?v=([^'"]+)/);
-console.log('build id now: ' + m[1] + ' | asset v: ' + v[1]);
+const out = fs.readFileSync(p, 'utf8').split(/\r?\n/).filter((l) => /__GOMOKU_BUILD__ = |gomoku\.js\?v=/.test(l));
+console.log(out.map((l) => l.trim()).join('\n'));
