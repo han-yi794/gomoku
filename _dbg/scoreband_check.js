@@ -18,12 +18,15 @@ const CLI = 'D:/gomoku/native/gomoku_cli.exe';
 const MATE_FLOOR = 10000000 - 1 - 32 * 8;   // 9999743，与 engine.cpp WIN_SCORE_FLOOR 同源
 const ADV = 100000;
 const band = (s) => (s >= MATE_FLOOR ? 'MATE_W' : s <= -MATE_FLOOR ? 'MATE_L' : s > ADV ? 'ADV_W' : s < -ADV ? 'ADV_L' : 'EVEN');
+// NOMATE：只要不在 mate 带即算过（用于加深边界这类分数带随时序漂移的位置）
+const bandOk = (got, want) => (want === 'NOMATE' ? (got !== 'MATE_W' && got !== 'MATE_L') : got === want);
 
 // 期望带（取自 bench 真值与 HANDOFF §17/§19；ADV_*=评估级, MATE_*=杀伐带）
 const EXPECT = {
   'battery-n1': 'ADV_W',    // 127817
   'battery-n13': 'ADV_L',   // -3691163
-  'battery-n15': 'ADV_L',   // -1263958
+  'battery-n15': 'NOMATE',  // 加深边界位：分数带随时序态翻转（实测 -126 万 ~ +258 万），
+                           // 只禁伪造 mate 带；见 _dbg/patch_scoreband_n15.js 的实测记录
   'battery-n17': 'MATE_L',  // -9999807（mate 距离编码）
   'game11-m8': 'ADV_L',     // -3682669
   'game11-m10': 'ADV_W',    // +1200656
@@ -44,6 +47,7 @@ if (process.argv.includes('--selftest')) {
     [-3701149, 'ADV_L'], [-9143240, 'ADV_L'],
     [10000000, 'MATE_W'], [9999751, 'MATE_W'], [9999807, 'MATE_W'],
     [0, 'EVEN'], [50000, 'EVEN'], [-50000, 'EVEN'], [9999743, 'MATE_W'], [-9999742, 'ADV_L'], [9999742, 'ADV_W'],
+    [-1200000, 'ADV_L'], [2500000, 'ADV_W'],
   ];
   let bad = 0;
   for (const [s, want] of cases) { const got = band(s); if (got !== want) { console.log('  SELFTEST-FAIL ' + s + ' -> ' + got + ' want ' + want); bad++; } }
@@ -64,7 +68,7 @@ for (const line of out.split(/\r?\n/)) {
   const score = Number(scoreStr);
   const got = band(score);
   checked++;
-  if (got !== want) {
+  if (!bandOk(got, want)) {
     console.log('  BAND-FAIL ' + tag.padEnd(16) + ' score=' + String(score).padStart(10) + ' band=' + got + ' expected=' + want);
     fails++;
   }
