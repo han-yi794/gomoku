@@ -1,7 +1,7 @@
 // _dbg/depth_bench.js - 固定预算下的「完成深度 + 节点数」对照（搜索效率的量尺）
-// 用法: node _dbg/depth_bench.js [budgetMs]
+// 用法: node _dbg/depth_bench.js [budgetMs] [cliPath]
 const { execSync } = require('child_process');
-const CLI = 'D:/gomoku/native/gomoku_cli.exe';
+const CLI = process.argv[3] || 'D:/gomoku/native/gomoku_cli.exe';
 const BUDGET = Number(process.argv[2] || 10000);
 const POSITIONS = {
   'g2-ply7': '7,7 7,8 6,8 5,9 8,6 5,10 8,7',
