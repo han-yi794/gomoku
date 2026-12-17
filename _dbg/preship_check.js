@@ -62,7 +62,7 @@ else bad('build id mismatch: index.html=' + b1 + ' docs/index.html=' + b2);
 
 // ---------- 4) 行为指纹 ----------
 const wantFp = process.argv.includes('--fingerprint');
-if (wantFp) {
+async function runFingerprint() {
   console.log('[4] behavioral fingerprint (needs a quiet machine)');
   const CLI = R + 'native/gomoku_cli.exe';
   const POS = [
@@ -95,6 +95,8 @@ if (wantFp) {
     if (!fs.existsSync(R + target)) { bad(target + ' missing'); continue; }
     let M;
     try { M = require(R + target); } catch (e) { bad(target + ' require failed: ' + String(e.message).slice(0, 80)); continue; }
+    await new Promise((res) => { if (M.calledRun) return res(); const t = setTimeout(res, 20000); M.onRuntimeInitialized = () => { clearTimeout(t); res(); }; });
+    if (typeof M._initGame !== 'function') { bad(target + ' runtime not initialized (no _initGame export)'); continue; }
     const scores = [];
     for (const p of POS) {
       M._initGame(); M._setDifficultyLevel(3); M._setTimeLimit(BUDGET);
@@ -109,10 +111,17 @@ if (wantFp) {
     else bad(target + ' fingerprint: ' + hitShip + '/' + POS.length + ' match pinned, ' + hitPrev + '/' + POS.length + ' match previous — 计时波动或权重漂移，需人工核对 [' + scores.join(', ') + ']');
     delete require.cache[require.resolve(R + target)];
   }
-} else {
-  console.log('[4] fingerprint skipped (pass --fingerprint to run; timing-sensitive → quiet machine)');
 }
 
-console.log('');
-console.log(fails === 0 ? '=== preship_check: PASS ===' : '=== preship_check: ' + fails + ' FAILURE(S) ===');
-process.exit(fails === 0 ? 0 : 1);
+if (wantFp) {
+  runFingerprint().then(() => {
+    console.log('');
+    console.log(fails === 0 ? '=== preship_check: PASS ===' : '=== preship_check: ' + fails + ' FAILURE(S) ===');
+    process.exit(fails === 0 ? 0 : 1);
+  });
+} else {
+  console.log('[4] fingerprint skipped (pass --fingerprint to run; timing-sensitive → quiet machine)');
+  console.log('');
+  console.log(fails === 0 ? '=== preship_check: PASS ===' : '=== preship_check: ' + fails + ' FAILURE(S) ===');
+  process.exit(fails === 0 ? 0 : 1);
+}
