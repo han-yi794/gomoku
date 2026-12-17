@@ -2392,13 +2392,15 @@ SearchResult findBestMove(Board& board) {
             if (rootCandidates[i].pos.x == result.bestX && rootCandidates[i].pos.y == result.bestY) { deepPickIdx = (int)i; break; }
         }
         bool deepKilled = false;
-        if (deepPickIdx >= 0 && getElapsedMs() < g_timeBudgetMs * 2) {
+        if (deepPickIdx >= 0 && getElapsedMs() < g_timeBudgetMs * 5 / 2) {   // H2：2× → 2.5× 总时长信封
             const auto savedStart = ctx().searchStartTime;
             const int64_t savedBudget = g_timeBudgetMs;
             const int64_t savedNodes = ctx().nodesVisited;
             const bool savedTimedOut = ctx().timedOut;
             ctx().inPostScan = true;   // 防递归互套（与决赛候选复核同法）
-            int64_t verifyBudget = g_timeBudgetMs * 3 / 4;
+            // H2_B4_DEEPEN：3/4 → 4/4。15s 在 m13 类「迭代边界」位上给出半完成迭代的读数
+            // （+370 万 = 假危险、误拒正解 (6,4)），20s 完成下一迭代才给出 +9,398（与真值一致）。
+            int64_t verifyBudget = g_timeBudgetMs;
             if (verifyBudget > 20000) verifyBudget = 20000;
             g_timeBudgetMs = verifyBudget;
             // 深证前清 TT：主搜索残条目会让验证搜索按父节点视角早剪，把对手的必胜
@@ -2425,7 +2427,12 @@ SearchResult findBestMove(Board& board) {
             if (r2.bestX >= 0 && r2.bestScore > VERIFY_CLEAR_WIN) deepKilled = true;
         }
         if (deepKilled) {
-            // 幸存者路径与 b3 同：最近一次完整迭代的原始分降序，取第一个探针查不到杀的
+            // H2 幸存者质量闸门：被拒手的最近原始分为基准，掉分超过 SURVIVOR_MAX_DROP 的候选直接跳过。
+            // 实测依据：m12 被拒 (9,6) raw=-145 万，而原幸存者路径选出 (10,5) raw=-237 万
+            // （真值 = 黑 +999.98 万，送 mate）——92 万的掉分本可拦住。全不合格则保留被拒手：
+            // 慢败（-370 万）优于送杀。
+            constexpr int64_t SURVIVOR_MAX_DROP = 500000;
+            const int64_t killedRaw = rootCandidates[deepPickIdx].lastRawScore;
             std::vector<std::pair<int64_t, int>> order;
             order.reserve(rootCandidates.size());
             for (size_t i = 0; i < rootCandidates.size(); i++) {
@@ -2447,6 +2454,8 @@ SearchResult findBestMove(Board& board) {
             for (const auto& ent : order) {
                 if (probed >= 8 || getElapsedMs() > survivorDeadline) break;
                 const Move& c = rootCandidates[ent.second];
+                if (c.lastRawScore > INT64_MIN && killedRaw > INT64_MIN
+                    && killedRaw - c.lastRawScore > SURVIVOR_MAX_DROP) continue;   // H2 闸门
                 ctx().vcfNodes = 0; ctx().vctNodes = 0;
                 board.set(c.pos.x, c.pos.y, rootPlayer);
                 bool oppWin = vcfSearch(board, rootOpponent, rootPlayer, VCF_DEFENSE_FOURS, survivorDeadline, nullptr, nullptr);
