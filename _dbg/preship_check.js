@@ -96,7 +96,7 @@ async function runFingerprint() {
     const out = [];
     for (const p of POS) {
       const args = ['search', '--level', '3', '--budget', String(BUDGET)];
-      if (nnue) args.push('--nnue', binPath);
+      if (nnue) args.push('--nnue', binPathPin || R + 'native/nnue/' + pin.weights);
       const r = spawnSync(CLI, [...args, ...p.moves.split(' ')], { encoding: 'utf8' });
       const m = ((r.stdout || '') + (r.stderr || '')).match(/move=\(\d+,\d+\) score=(-?\d+)/);
       out.push(m ? Number(m[1]) : null);
