@@ -2392,7 +2392,6 @@ SearchResult findBestMove(Board& board) {
             if (rootCandidates[i].pos.x == result.bestX && rootCandidates[i].pos.y == result.bestY) { deepPickIdx = (int)i; break; }
         }
         bool deepKilled = false;
-        constexpr int64_t VERIFY_CLEAR_WIN = 3000000;   // b4 块级：深证与幸存者深检共用（S2）
         if (deepPickIdx >= 0 && getElapsedMs() < g_timeBudgetMs * 5 / 2) {   // H2：2× → 2.5× 总时长信封
             const auto savedStart = ctx().searchStartTime;
             const int64_t savedBudget = g_timeBudgetMs;
@@ -2424,6 +2423,7 @@ SearchResult findBestMove(Board& board) {
             //   b4 触发条件同源）——两条搜索结论相差 >600 万时信任深证。m13 实测：
             //   d11 主搜选 (10,8) 自评 -7 万，对手侧深证黑 +909 万 → 拒选，幸存者
             //   路径改选 (6,4)（真值 +370 万，对手侧核验同样不拒）。
+            constexpr int64_t VERIFY_CLEAR_WIN = 3000000;
             if (r2.bestX >= 0 && r2.bestScore > VERIFY_CLEAR_WIN) deepKilled = true;
         }
         if (deepKilled) {
@@ -2464,37 +2464,6 @@ SearchResult findBestMove(Board& board) {
                 }
                 board.set(c.pos.x, c.pos.y, EMPTY);
                 probed++;
-                // S2 幸存者深检（2026-12-26）：探针射程外的 mate 用对手侧全引擎深搜兜底。
-                // 剩余窗口 ≥6s 才做，单次 ≤12s（与深证同法：清 TT 防残条目漏证、
-                // inPostScan 防递归互套）；被深检证杀 → 视同探针抓到，继续下一个幸存者。
-                // 全部被杀则循环自然结束，保留被拒手（慢败优于送杀）。
-                const int64_t remainingSurv = survivorDeadline - getElapsedMs();
-                if (!oppWin && remainingSurv >= 6000) {
-                    const bool savedInPost = ctx().inPostScan;
-                    const int64_t savedBudget2 = g_timeBudgetMs;
-                    const int64_t savedNodes2 = ctx().nodesVisited;
-                    const bool savedTimedOut2 = ctx().timedOut;
-                    const auto savedStart2 = ctx().searchStartTime;   // S2：findBestMove 会重置，必须恢复
-                    ctx().inPostScan = true;
-                    g_timeBudgetMs = std::min<int64_t>(remainingSurv - 500, 12000);
-                    clearSearchTables();
-                    board.makeMove(c.pos.x, c.pos.y);
-                    const SearchResult r3 = findBestMove(board);
-                    board.undo();
-                    ctx().inPostScan = savedInPost;
-                    ctx().searchStartTime = savedStart2;
-                    g_timeBudgetMs = savedBudget2;
-                    ctx().nodesVisited = savedNodes2;
-                    ctx().timedOut = savedTimedOut2;
-#ifdef GOMOKU_B4_TRACE
-                    std::fprintf(stderr, "[survivor-deep] cand=(%d,%d) oppScore=%lld budget=%lld killed=%d\n",
-                                 c.pos.x, c.pos.y, (long long)r3.bestScore, (long long)g_timeBudgetMs,
-                                 (int)(r3.bestX >= 0 && r3.bestScore > VERIFY_CLEAR_WIN));
-#endif
-                    if (r3.bestX >= 0 && r3.bestScore > VERIFY_CLEAR_WIN) {
-                        oppWin = true;   // 该幸存者也被证杀 → 视同探针抓到，继续下一个
-                    }
-                }
                 if (!oppWin) {
                     result.bestX = c.pos.x;
                     result.bestY = c.pos.y;
