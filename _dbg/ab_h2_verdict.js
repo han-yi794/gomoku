@@ -12,10 +12,11 @@ if (!games.length) { console.log('no games'); process.exit(0); }
 let p1 = 0, base = 0, draw = 0;
 const byColor = { p1Black: { w: 0, l: 0, d: 0 }, p1White: { w: 0, l: 0, d: 0 } };
 const times = [];
+const isP1Win = (g) => g.result === 'p1' || g.result === 's2';
 for (const g of games) {
-  if (g.result === 'draw') { draw++; } else if (g.result === 'p1') { p1++; } else { base++; }
-  const b = g.p1Black ? byColor.p1Black : byColor.p1White;
-  if (g.result === 'draw') b.d++; else if (g.result === 'p1') b.w++; else b.l++;
+  if (g.result === 'draw') { draw++; } else if (isP1Win(g)) { p1++; } else { base++; }
+  const b = (g.p1Black || g.s2Black) ? byColor.p1Black : byColor.p1White;
+  if (g.result === 'draw') b.d++; else if (isP1Win(g)) b.w++; else b.l++;
   if (g.plies > 0) times.push({ g: g.game + (g.of ? '/' + g.of : ''), msPerPly: Math.round(g.ms / g.plies), plies: g.plies, res: g.result, p1Black: !!g.p1Black });
 }
 times.sort((a, b) => a.msPerPly - b.msPerPly);
