@@ -275,6 +275,13 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
   - 实测（18 夹具 × 20s × 单线程，**nodes/depth/score 逐夹具全同** = 行为逐位一致）：提速中位 ~8%，范围 -1%~+20%（game13-m11 +20%、battery-n17 +17%、battery-n13/m12 +11%）；开局 nps 位 +14.5%。
 - 教训：多函数插入后必须先过 build + `_dbg/brace_check.js` 再报成——本次 quickMoveScore 函数体在编辑中被误删（构建拦住、恢复自 HEAD）；`_dbg/engine.h` 影子头曾让 _dbg 内源码构建错链头文件，已改名隔离。
 - 下一步（第三步，S5 主收益兑现点）：威胁点 O(1) 枚举替换逐候选扫描 + Rapfi 式候选分桶；完成后按 §22 门禁跑 paired A/B。
+- **S5 第三步 a 完成**（`0d32094`）：Board 逐线颜色掩码 lineMask[2][88]（updateLines O(1) 维护；已核查无旁路写 cells/occ 的路径）+ fusedTacticsBm / isCrossThreatIntersectionBm / quickMoveScoreBm（ctz/clz 位提取连段）。**首版把敌方子误判为开放端**（EMPTY 判定须用双色并集位；bench 15/18 拦截）——修复后 qms 四方（legacy==fused==Lt==Bm）80 局 × 2 种子 0 失配；新增 **GOMOKU_BM_CHECK 门禁**：真实搜索中对每候选做 Lt 影子打分，18 夹具全搜索 0 失配（亿级候选样本逐位同分）。
+  - **性能持平**（稳定夹具 ±3%）：prof 证明成本在每候选固定开销（档位分类/贡献累加/tailBonus/int64 混算），不在连段游走。scanScore = gen 的 89-90%，gen = 墙钟 45-80%（battery-n1 79%、n13 81%）。
+  - **n15 节点数不可作行为门禁**：其子搜索含墙钟 deadline（vctTimeUp），同一代码 943104 / 924672 / 597988(prof 版) 不等；时敏夹具以 score/move/depth + 候选级差分为准，节点数全同只在非时敏夹具上要求。
+- **第三步 b 候选方案**（下一步；(2)(3) 改变行为 → paired A/B 门禁）：
+  1. 常量跳过（行为不变）：候选 4 线 ±4 窗内无敌子 → 敌侧 fused 结果恒为常数（enemyBase.score），跳过整段——需先证 addRunContribution(len=1, open=0) 贡献为 0；
+  2. 掩码预筛：窗内 <2 子（己/敌）的静默格用廉价分排序，仅威胁候选全打分——改变静默格排序 → paired A/B；
+  3. Rapfi 式分桶生成（五/冲四/活三分桶，仅威胁线近邻入池）——改变候选集 → paired A/B；S5 量级目标（外战 0:20 → ≥3:17）所在。
 
 ### 18.4 换机后恢复本链路
 
