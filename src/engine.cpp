@@ -863,6 +863,70 @@ static FusedTactics fusedTacticsLt(const uint8_t* lc, const uint8_t* lens, const
     return t;
 }
 
+// 位掩码版融合扫描（S5 第三步）：与 fusedTacticsLt 逐位等价——
+// 连段提取从 while 游走换到 15-bit 逐线颜色掩码的 ctz/clz 位运算（每方向 O(1)，
+// 无数据依赖循环）。掩码由 Board::updateLines 在 make/undo/set 时 O(1) 维护。
+static FusedTactics fusedTacticsBm(const uint16_t* lmask, const uint8_t* lens, const LineRef* r4,
+                                   int stone, const PatternBase& base) {
+    FusedTactics t;
+    int64_t preScore = 0, addScore = 0;
+    int preFour = 0, preOpen3 = 0, preClosed3 = 0;
+    int addFour = 0, addOpen3 = 0, addClosed3 = 0;
+    bool brokenThreeSeen = false;
+    const uint16_t* cm = lmask + (stone - 1) * 88;
+    const uint16_t* em = lmask + (2 - stone) * 88;          // 对方颜色（EMPTY = 双色并集 bit==0）
+    for (int d = 0; d < 4; d++) {
+        const uint8_t line = r4[d].line;
+        const int o = r4[d].offset;
+        const int len = lens[line];
+        const uint32_t m = cm[line];
+        const uint32_t om = m | em[line];                   // 占据位（任一色）
+        LineRun r;
+        const int avail = len - 1 - o;                      // o 上方剩余格数
+        if (avail > 0) {
+            const uint32_t x = m >> (o + 1);
+            r.fwdLen = __builtin_ctz(~x | (1u << avail));
+            const int fpos = o + r.fwdLen + 1;
+            r.fwdOpen = (fpos < len) && !((om >> fpos) & 1u);   // 必须「空」，敌子不算开放
+        } else { r.fwdLen = 0; r.fwdOpen = false; }
+        if (o > 0) {
+            const uint32_t zb = ~m & ((1u << o) - 1u);      // o 下方非我方子的位
+            r.backLen = (zb == 0) ? o : (o - 1) - (31 - __builtin_clz(zb));
+            const int bpos = o - r.backLen - 1;
+            r.backOpen = (bpos >= 0) && !((om >> bpos) & 1u);   // 必须「空」
+        } else { r.backLen = 0; r.backOpen = false; }
+        const int count = r.backLen + r.fwdLen + 1;
+        if (count >= 5) t.five = true;
+        if (count == 4 && r.backOpen && r.fwdOpen) { if (t.four < 1) t.four = 1; }
+        else if (count == 4 && (r.backOpen || r.fwdOpen)) { if (t.four < 0) t.four = 0; }
+        if (count == 3 && r.backOpen && r.fwdOpen) t.openThree = true;
+        if (count == 3 && !brokenThreeSeen) {
+            if (r.fwdOpen) {
+                const int jx = o + r.fwdLen + 2;
+                if (jx < len && ((m >> jx) & 1u)) {
+                    const int jx2 = jx + 1;
+                    const bool endOpen = (jx2 < len) && !((om >> jx2) & 1u);
+                    if (endOpen && r.backOpen) brokenThreeSeen = true;
+                }
+            }
+        }
+        if (r.backLen > 0)
+            addRunContribution(preScore, r.backLen, r.backOpen ? 2 : 1, preFour, preOpen3, preClosed3);
+        if (r.fwdLen > 0)
+            addRunContribution(preScore, r.fwdLen, r.fwdOpen ? 2 : 1, preFour, preOpen3, preClosed3);
+        const int openEnds = (r.backOpen ? 1 : 0) + (r.fwdOpen ? 1 : 0);
+        addRunContribution(addScore, count, openEnds, addFour, addOpen3, addClosed3);
+    }
+    if (brokenThreeSeen && t.four < 0) t.four = 0;
+    int64_t result = base.score + addScore - preScore;
+    result += tailThreatBonus(base.four + addFour - preFour,
+                              base.open3 + addOpen3 - preOpen3,
+                              base.closed3 + addClosed3 - preClosed3);
+    result -= tailThreatBonus(base.four, base.open3, base.closed3);
+    t.patternScore = result;
+    return t;
+}
+
 static FusedTactics fusedTactics(const Board& board, int x, int y, int stone, const PatternBase& base) {
     FusedTactics t;
     int64_t preScore = 0, addScore = 0;
@@ -942,6 +1006,65 @@ static int64_t quickMoveScoreLt(const uint8_t* lc, const uint8_t* lens, const Li
     if (en.five) return 45000000;
 
     if (isCrossThreatIntersectionLt(lc, lens, r4, x, y, enemy)) {
+        return CROSS_THREAT_BONUS;
+    }
+
+    if (own.four == 1) return 30000000;
+    if (own.four == 0) return 15000000;
+
+    if (en.four == 1) return 25000000;
+    if (en.four == 0) return 12000000;
+
+    int64_t score = 0;
+    if (own.openThree) score += 8000000;
+    if (en.openThree) score += 6000000;
+
+    int cx = BOARD_SIZE / 2, cy = BOARD_SIZE / 2;
+    int dist = std::max(std::abs(x - cx), std::abs(y - cy));
+    score += std::max(0, 100 - dist * 16) * 10;
+
+    score += (own.patternScore - (int64_t)(en.patternScore * 1.0)) / 100;
+
+    return score;
+}
+
+// 线表版交叉威胁点判定的位掩码版（±2 格同线读位，与棋盘版逐位等价）。
+static bool isCrossThreatIntersectionBm(const uint16_t* lmask, const uint8_t* lens, const LineRef* r4,
+                                        int x, int y, int player) {
+    (void)x; (void)y;
+    const uint16_t* cm = lmask + (player - 1) * 88;
+    const uint16_t* em = lmask + (2 - player) * 88;         // 对方颜色（EMPTY = 双色并集 bit==0）
+    int axes = 0;
+    for (int d = 0; d < 4; ++d) {
+        const uint8_t line = r4[d].line;
+        const int o = r4[d].offset;
+        const int len = lens[line];
+        const uint32_t m = cm[line];
+        const uint32_t om = m | em[line];                   // 占据位（任一色）
+        const bool m2 = (o - 2 >= 0) && !((om >> (o - 2)) & 1u);
+        const bool m1 = (o - 1 >= 0) && ((m >> (o - 1)) & 1u);
+        const bool p1 = (o + 1 < len) && ((m >> (o + 1)) & 1u);
+        const bool p2 = (o + 2 < len) && !((om >> (o + 2)) & 1u);
+        if (m2 && m1 && p1 && p2) ++axes;
+    }
+    return axes >= 2;
+}
+
+// 候选排序分（位掩码版，S5 第三步）：与 quickMoveScoreLt 逐位同分，
+// 差分证据：qms-check 四方比对（legacy == fused == Lt == Bm）。
+static int64_t quickMoveScoreBm(const uint16_t* lmask, const uint8_t* lens, const LineRef* r4,
+                                int x, int y, int player,
+                                const PatternBase& ownBase, const PatternBase& enemyBase) {
+    int enemy = (player == BLACK) ? WHITE : BLACK;
+
+    const FusedTactics own = fusedTacticsBm(lmask, lens, r4, player, ownBase);
+
+    if (own.five) return 50000000;
+
+    const FusedTactics en = fusedTacticsBm(lmask, lens, r4, enemy, enemyBase);
+    if (en.five) return 45000000;
+
+    if (isCrossThreatIntersectionBm(lmask, lens, r4, x, y, enemy)) {
         return CROSS_THREAT_BONUS;
     }
 
@@ -1097,6 +1220,14 @@ int qmsVerify(int games, int seed) {
                 if (b != c) {
                     if (mismatches < 8)
                         std::fprintf(stderr, "[qms-check] (%d,%d) game %d: fused=%lld lt=%lld\n", x, y, g, (long long)b, (long long)c);
+                    mismatches++;
+                }
+                // S5 第三步差分：位掩码版（Bm）必须与线表版逐位同分
+                const uint16_t* lm = board.lineColorMasks();
+                const int64_t bmScore = quickMoveScoreBm(lm, lens, r4, x, y, player, ownBase, enemyBase);
+                if (c != bmScore) {
+                    if (mismatches < 8)
+                        std::fprintf(stderr, "[qms-check] (%d,%d) game %d: lt=%lld bm=%lld\n", x, y, g, (long long)c, (long long)bmScore);
                     mismatches++;
                 }
             }
@@ -1262,7 +1393,7 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
         uint16_t near[BOARD_SIZE];
         computeNearMask(board, near);
         const uint16_t* occ = board.occMask();
-        const uint8_t* lc = board.lineCells();
+        const uint16_t* lm = board.lineColorMasks();
         const uint8_t* lens = lineLenTable();
         for (int y = 0; y < BOARD_SIZE; y++) {
             uint16_t m = (uint16_t)(near[y] & ~occ[y] & Board::ROW_MASK);
@@ -1273,7 +1404,23 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
                 Move mv;
                 mv.pos = Point(x, y);
                 mv.player = board.getPlayer();
-                mv.score = quickMoveScoreLt(lc, lens, r4, x, y, board.getPlayer(), ownBase, enemyBase);
+                mv.score = quickMoveScoreBm(lm, lens, r4, x, y, board.getPlayer(), ownBase, enemyBase);
+#ifdef GOMOKU_BM_CHECK
+                {
+                    const uint8_t* lcCk = board.lineCells();
+                    const int64_t sCk = quickMoveScoreLt(lcCk, lens, r4, x, y, board.getPlayer(), ownBase, enemyBase);
+                    if (sCk != mv.score) {
+                        std::fprintf(stderr, "[bm-check] (%d,%d) ply%d lt=%lld bm=%lld\n",
+                                     x, y, board.moveCount(), (long long)sCk, (long long)mv.score);
+                        for (int k = 0; k < 4; k++) {
+                            const int ln = r4[k].line;
+                            std::fprintf(stderr, "  L%d len%d off%d c:", ln, (int)lens[ln], (int)r4[k].offset);
+                            for (int q = 0; q < lens[ln]; q++) std::fprintf(stderr, "%d", (int)board.lineCells()[ln * 15 + q]);
+                            std::fprintf(stderr, " m:%04x/%04x\n", (unsigned)board.lineColorMasks()[ln], (unsigned)board.lineColorMasks()[88 + ln]);
+                        }
+                    }
+                }
+#endif
                 candidates.push_back(mv);
             }
         }

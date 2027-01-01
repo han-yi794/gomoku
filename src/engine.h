@@ -123,6 +123,7 @@ public:
         memset(cells, 0, sizeof(cells));
         memset(occ_, 0, sizeof(occ_));
         memset(lineCell, 0, sizeof(lineCell));
+        memset(lineMask, 0, sizeof(lineMask));
         move_count = 0;
         memset(history, 0, sizeof(history));
         current_player = BLACK;
@@ -143,6 +144,7 @@ public:
 
     const uint16_t* occMask() const { return occ_; }
     const uint8_t* lineCells() const { return &lineCell[0][0]; }
+    const uint16_t* lineColorMasks() const { return &lineMask[0][0]; }  // [color-1][line]
     static int lineCount() { return 88; }
     static int lineLen(int line) { return lineLenTable()[line]; }
     
@@ -207,7 +209,15 @@ private:
     void updateLines(int x, int y, uint8_t val) {
         const LineRef* r = cellLinesTable() + (y * BOARD_SIZE + x) * 4;
         for (int k = 0; k < 4; k++) {
-            lineCell[r[k].line][r[k].offset] = val;
+            const int ln = r[k].line;
+            const int off = r[k].offset;
+            lineCell[ln][off] = val;
+            // 逐线颜色掩码（S5 第三步）：bit off = 该线上 off 格被 color 占据。
+            // O(1) 维护（先清双色再置位），供位运算连段提取（ctz/clz）用。
+            const uint16_t clr = (uint16_t)~(1u << off);
+            lineMask[0][ln] &= clr;
+            lineMask[1][ln] &= clr;
+            if (val) lineMask[val - 1][ln] |= (uint16_t)(1u << off);
         }
     }
 
@@ -220,6 +230,7 @@ private:
     uint8_t cells[TOTAL_CELLS];
     uint16_t occ_[BOARD_SIZE] = {0};   // 位棋盘掩码（与 cells 同步；见顶部注释）
     uint8_t lineCell[88][15] = {};     // 逐线增量表（S5 第一步：与 cells 双轨；见顶部注释）
+    uint16_t lineMask[2][88] = {};     // 逐线颜色掩码（S5 第三步）：lineMask[c][line] 的 bit off
     Move history[TOTAL_CELLS];
     int move_count;
     int current_player;
