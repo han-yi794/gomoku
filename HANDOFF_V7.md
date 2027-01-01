@@ -269,6 +269,13 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 
 **开工条件**：本节经用户审阅放行后动工；每片完成后即向用户汇报并等下一片放行（不连跑）。
 
+### 22.6 进展（2027-01-01）
+- **S5 第一步完成**（`041416c` + wasm `64e5ca3`）：Board 逐线增量表 lineCell[88][15]（与 cells 双轨，set/makeMove/undo/reset 四更新点全覆盖），gen-check 新增不变式 (c)，12 局 0 失配，行为零变化。
+- **S5 第二步完成**（`defb840`）：候选打分切到线表版（quickMoveScoreLt = fusedTacticsLt + 交叉威胁 Lt），参考链保留在 GOMOKU_QMS_CHECK（qms-check 三方差分 legacy==fused==Lt，12 局 0 失配）；nnue-check（v8 带权重 150 手）/ gen-check / bench 18/18 全绿，wasm 已同步。
+  - 实测（18 夹具 × 20s × 单线程，**nodes/depth/score 逐夹具全同** = 行为逐位一致）：提速中位 ~8%，范围 -1%~+20%（game13-m11 +20%、battery-n17 +17%、battery-n13/m12 +11%）；开局 nps 位 +14.5%。
+- 教训：多函数插入后必须先过 build + `_dbg/brace_check.js` 再报成——本次 quickMoveScore 函数体在编辑中被误删（构建拦住、恢复自 HEAD）；`_dbg/engine.h` 影子头曾让 _dbg 内源码构建错链头文件，已改名隔离。
+- 下一步（第三步，S5 主收益兑现点）：威胁点 O(1) 枚举替换逐候选扫描 + Rapfi 式候选分桶；完成后按 §22 门禁跑 paired A/B。
+
 ### 18.4 换机后恢复本链路
 
 ```powershell
