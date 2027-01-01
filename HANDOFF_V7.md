@@ -278,8 +278,9 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 - **S5 第三步 a 完成**（`0d32094`）：Board 逐线颜色掩码 lineMask[2][88]（updateLines O(1) 维护；已核查无旁路写 cells/occ 的路径）+ fusedTacticsBm / isCrossThreatIntersectionBm / quickMoveScoreBm（ctz/clz 位提取连段）。**首版把敌方子误判为开放端**（EMPTY 判定须用双色并集位；bench 15/18 拦截）——修复后 qms 四方（legacy==fused==Lt==Bm）80 局 × 2 种子 0 失配；新增 **GOMOKU_BM_CHECK 门禁**：真实搜索中对每候选做 Lt 影子打分，18 夹具全搜索 0 失配（亿级候选样本逐位同分）。
   - **性能持平**（稳定夹具 ±3%）：prof 证明成本在每候选固定开销（档位分类/贡献累加/tailBonus/int64 混算），不在连段游走。scanScore = gen 的 89-90%，gen = 墙钟 45-80%（battery-n1 79%、n13 81%）。
   - **n15 节点数不可作行为门禁**：其子搜索含墙钟 deadline（vctTimeUp），同一代码 943104 / 924672 / 597988(prof 版) 不等；时敏夹具以 score/move/depth + 候选级差分为准，节点数全同只在非时敏夹具上要求。
-- **第三步 b 候选方案**（下一步；(2)(3) 改变行为 → paired A/B 门禁）：
-  1. 常量跳过（行为不变）：候选 4 线 ±4 窗内无敌子 → 敌侧 fused 结果恒为常数（enemyBase.score），跳过整段——需先证 addRunContribution(len=1, open=0) 贡献为 0；
+- **第三步 b-1 完成**（`4a56829`）：邻接预检 + 常量替换（**行为逐位等价**）。某色 4 线 ±1 全无邻子时其 fused 输出完全可预测（`base.score + OPEN_ONE×n2`，n2=两端皆空方向数，双色共享一趟预检 ~40 ops）；无敌邻子时交叉威胁恒 false 一并跳过。**关键修正**：addRunContribution 对 count==1 仅 openEnds==2 时 += OPEN_ONE（其余 0）——跳过条件是「可预测」而非「恒常数」。证据链：qms 四方 160 局 0 失配 + BM_CHECK 全搜索影子 0 失配 + bench 18/18 稳定夹具节点全同。**gen −17~20%**（8/9 可比夹具），墙钟 +8~15%（n1 +14%、n17 +13%）。
+  - **n13 轨迹翻转定性（重要）**：提速让墙钟 VCT deadline 内解析更深（-3,691,163 → +1,181,696，同深度 13 同最优着法；三连稳定；Lt 影子拖慢版回到旧轨迹）——**夹具分数是 deadline 依赖的，引擎提速必然移动标定分数**（§13.2 夹具漂移教训的同族）。分数变化以 paired A/B 仲裁强度。
+- **第三步 b 剩余方案**（(2)(3) 改变行为 → paired A/B 门禁）：
   2. 掩码预筛：窗内 <2 子（己/敌）的静默格用廉价分排序，仅威胁候选全打分——改变静默格排序 → paired A/B；
   3. Rapfi 式分桶生成（五/冲四/活三分桶，仅威胁线近邻入池）——改变候选集 → paired A/B；S5 量级目标（外战 0:20 → ≥3:17）所在。
 
