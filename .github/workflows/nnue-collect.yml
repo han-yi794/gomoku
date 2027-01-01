@@ -12,7 +12,7 @@ on:
       games_per_worker:
         description: '每 worker 对局数（默认 6：配合 3h 一轮的高频小批，单轮 ~30-90 分钟）'
         required: false
-        default: '6'
+        default: '3'   # 12-14: 6 局在慢机跑不满，2-3 局小批高频更稳
       budget_ms:
         description: '每手预算 ms（400=快档 d14；1500=深档 不限深）'
         required: false
@@ -33,7 +33,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 240   # 2026-12-14: 330 分钟的僵尸占用太久；墙钟自限 200 分钟 + 收尾 40 分钟足够
     permissions:
       contents: write   # 2026-12-11: commit-back needs write; the default token was
                         # read-only (run #1 log: "Contents: read") so every push failed
