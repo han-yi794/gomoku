@@ -1056,15 +1056,46 @@ static int64_t quickMoveScoreBm(const uint16_t* lmask, const uint8_t* lens, cons
                                 int x, int y, int player,
                                 const PatternBase& ownBase, const PatternBase& enemyBase) {
     int enemy = (player == BLACK) ? WHITE : BLACK;
+    const uint16_t* cm = lmask + (player - 1) * 88;
+    const uint16_t* em2 = lmask + (enemy - 1) * 88;
 
-    const FusedTactics own = fusedTacticsBm(lmask, lens, r4, player, ownBase);
+    // 3b-1 邻接预检（行为逐位等价，qms 四方 + BM_CHECK 双门禁）：某色 4 线 ±1
+    // 全无邻子时，其 fused 输出恒为 {five=false, four=-1, openThree=false,
+    // patternScore = base.score + OPEN_ONE×n2}（addRunContribution 对 count==1
+    // 仅 openEnds==2 时 += OPEN_ONE，其余 0；n2 = 两端皆空的方向数，双色共享）。
+    // 无敌侧邻子时交叉威胁（m1/p1 需敌邻子）也恒 false，一并跳过。
+    bool ownFull = false, enFull = false;
+    int n2 = 0;
+    for (int d = 0; d < 4; d++) {
+        const uint8_t line = r4[d].line;
+        const int o = r4[d].offset;
+        const int len = lens[line];
+        const uint32_t mo = cm[line];
+        const uint32_t me = em2[line];
+        const uint32_t om = mo | me;
+        const bool lo = o > 0;
+        const bool hi = o + 1 < len;
+        const bool be = lo && !((om >> (o - 1)) & 1u);
+        const bool fe = hi && !((om >> (o + 1)) & 1u);
+        if (be && fe) ++n2;
+        ownFull |= (lo && ((mo >> (o - 1)) & 1u)) || (hi && ((mo >> (o + 1)) & 1u));
+        enFull  |= (lo && ((me >> (o - 1)) & 1u)) || (hi && ((me >> (o + 1)) & 1u));
+    }
+    const int64_t quietOwn = ownBase.score + (int64_t)OPEN_ONE * n2;
+    const int64_t quietEn  = enemyBase.score + (int64_t)OPEN_ONE * n2;
+
+    FusedTactics own;
+    if (ownFull) own = fusedTacticsBm(lmask, lens, r4, player, ownBase);
+    else { own.five = false; own.four = -1; own.openThree = false; own.patternScore = quietOwn; }
 
     if (own.five) return 50000000;
 
-    const FusedTactics en = fusedTacticsBm(lmask, lens, r4, enemy, enemyBase);
+    FusedTactics en;
+    if (enFull) en = fusedTacticsBm(lmask, lens, r4, enemy, enemyBase);
+    else { en.five = false; en.four = -1; en.openThree = false; en.patternScore = quietEn; }
     if (en.five) return 45000000;
 
-    if (isCrossThreatIntersectionBm(lmask, lens, r4, x, y, enemy)) {
+    if (enFull && isCrossThreatIntersectionBm(lmask, lens, r4, x, y, enemy)) {
         return CROSS_THREAT_BONUS;
     }
 
