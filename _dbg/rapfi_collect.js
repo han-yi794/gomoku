@@ -115,6 +115,12 @@ async function main() {
 // most the current game. The file opens with flags 'a' (cumulative across runs).
 let totalLines = 0, games = 0;
 const rng = require('crypto');
+// 2026-12-14: 心跳——run 52453713205 在 ply 220 后静默挂死 5.5h（软/硬超时都没触发
+// = 事件循环被同步阻塞），死批日志里看不出挂在哪。每 5 分钟打一行心跳（局/手/已产
+// 标签），死批日志就能精确定位挂点（哪个 ply、哪个调用之后）。
+setInterval(() => {
+  console.log(`  ${WORKER}: heartbeat ${Math.round((Date.now() - T0) / 60000)}min, game ${games + 1}, lines=${totalLines}`);
+}, 5 * 60 * 1000).unref();
 
 function checkpointCommit() {
   if (process.env.GITHUB_ACTIONS !== 'true') return;   // 只在 CI  checkpoint，本地跑不动 git
@@ -157,7 +163,7 @@ function checkpointCommit() {
   // 到点被 GitHub 割断 = 全丢（今天阵亡 3 个 worker）。到 cap 不再开新局（但必打完
   // 当前局并干净退出，让 artifact 上传）。CI job 上限 330 分钟 → 留 130 分钟余量。
   const T0 = Date.now();
-  const CAP_MS = +(process.env.COLLECT_CAP_MS || 200 * 60 * 1000);
+  const CAP_MS = +(process.env.COLLECT_CAP_MS || 200 * 60 * 1000);   // T0 必须先于心跳引用
   for (let g = 0; g < GAMES; g++) {
     if (games >= 1 && Date.now() - T0 > CAP_MS) {
       console.log(`  ${WORKER}: wall-clock cap reached after ${games} games (${Math.round((Date.now() - T0) / 60000)}min) - stopping cleanly`);
