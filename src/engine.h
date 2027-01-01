@@ -76,6 +76,40 @@ struct Move {
 
 // ============= 棋盘类 =============
 
+// ============= 逐线增量表（2026-12-14 架构改造 S5 第一步） =============
+// 88 条线（横 15 + 竖 15 + ↘ 29 + ↗ 29），每格 4 个 (线, 偏移) 引用。
+// Board 内 lineCell[88][15] 与 cells 双轨同步维护（set/makeMove/undo/reset 全经手），
+// 差分测试（--gen-check 不变式 c）证明逐位一致后才允许威胁枚举切到查表版。
+// 设计动机：Rapfi 式威胁点 O(1) 枚举的地基（当前逐格扫描是候选生成 26.6% 成本的主因）。
+struct LineRef { uint8_t line; uint8_t offset; };
+inline const LineRef* cellLinesTable() {
+    static LineRef t[TOTAL_CELLS][4];
+    static bool init = false;
+    if (!init) {
+        for (int y = 0; y < BOARD_SIZE; y++)
+            for (int x = 0; x < BOARD_SIZE; x++) {
+                LineRef* r = t[y * BOARD_SIZE + x];
+                r[0] = {(uint8_t)y, (uint8_t)x};                                    // 横：id=y, off=x
+                r[1] = {(uint8_t)(15 + x), (uint8_t)y};                             // 竖：id=15+x, off=y
+                r[2] = {(uint8_t)(30 + (x - y + 14)), (uint8_t)((x < y) ? x : y)};  // ↘：id=30+(x-y+14), off=min(x,y)
+                r[3] = {(uint8_t)(59 + (x + y)), (uint8_t)((x < 14 - y) ? x : (14 - y))}; // ↗：id=59+(x+y), off=min(x,14-y)
+            }
+        init = true;
+    }
+    return &t[0][0];
+}
+inline const uint8_t* lineLenTable() {
+    static uint8_t t[88];
+    static bool init = false;
+    if (!init) {
+        for (int i = 0; i < 15; i++) { t[i] = 15; t[15 + i] = 15; }             // 横/竖全 15
+        for (int k = 0; k < 29; k++) t[30 + k] = (uint8_t)((k < 14) ? (k + 1) : (29 - k));  // ↘
+        for (int k = 0; k < 29; k++) t[59 + k] = (uint8_t)((k < 14) ? (k + 1) : (29 - k));  // ↗
+        init = true;
+    }
+    return t;
+}
+
 class Board {
 public:
     Board() { reset(); }
@@ -88,6 +122,7 @@ public:
     void reset() {
         memset(cells, 0, sizeof(cells));
         memset(occ_, 0, sizeof(occ_));
+        memset(lineCell, 0, sizeof(lineCell));
         move_count = 0;
         memset(history, 0, sizeof(history));
         current_player = BLACK;
@@ -103,9 +138,13 @@ public:
         cells[y * BOARD_SIZE + x] = val;
         if (val == EMPTY) occ_[y] &= (uint16_t)~(1u << x);
         else occ_[y] |= (uint16_t)(1u << x);
+        updateLines(x, y, (uint8_t)val);
     }
 
     const uint16_t* occMask() const { return occ_; }
+    const uint8_t* lineCells() const { return &lineCell[0][0]; }
+    static int lineCount() { return 88; }
+    static int lineLen(int line) { return lineLenTable()[line]; }
     
     bool inBounds(int x, int y) const {
         return x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE;
@@ -117,19 +156,21 @@ public:
         if (!inBounds(x, y) || cells[y * BOARD_SIZE + x] != EMPTY) return false;
         cells[y * BOARD_SIZE + x] = current_player;
         occ_[y] |= (uint16_t)(1u << x);
+        updateLines(x, y, (uint8_t)current_player);
         history[move_count].pos = Point(x, y);
         history[move_count].player = current_player;
         move_count++;
         current_player = (current_player == BLACK) ? WHITE : BLACK;
         return true;
     }
-    
+
     void undo() {
         if (move_count == 0) return;
         move_count--;
         const Move& last = history[move_count];
         cells[last.pos.y * BOARD_SIZE + last.pos.x] = EMPTY;
         occ_[last.pos.y] &= (uint16_t)~(1u << last.pos.x);
+        updateLines(last.pos.x, last.pos.y, 0);
         current_player = last.player;
     }
     
@@ -158,6 +199,19 @@ public:
     }
     
     bool isFull() const { return move_count >= TOTAL_CELLS; }
+
+private:
+    // 逐线表更新（S5 第一步）：把 (x,y) 的 4 条线上的该格写为 val。仅由
+    // set/makeMove/undo/reset 调用；差分测试（--gen-check 不变式 c）保证与
+    // cells 数组逐位一致。
+    void updateLines(int x, int y, uint8_t val) {
+        const LineRef* r = cellLinesTable() + (y * BOARD_SIZE + x) * 4;
+        for (int k = 0; k < 4; k++) {
+            lineCell[r[k].line][r[k].offset] = val;
+        }
+    }
+
+public:
     
     // 获取棋盘数据指针（用于 JS 访问）
     const uint8_t* data() const { return cells; }
@@ -165,6 +219,7 @@ public:
 private:
     uint8_t cells[TOTAL_CELLS];
     uint16_t occ_[BOARD_SIZE] = {0};   // 位棋盘掩码（与 cells 同步；见顶部注释）
+    uint8_t lineCell[88][15] = {};     // 逐线增量表（S5 第一步：与 cells 双轨；见顶部注释）
     Move history[TOTAL_CELLS];
     int move_count;
     int current_player;

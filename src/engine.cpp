@@ -1082,6 +1082,24 @@ int genVerify(int games, int seed) {
                 }
             }
         }
+        // (c) 逐线增量表 vs cells（S5 第一步不变式，2026-12-13）：每格的 4 条线上
+        // lineCell 应等于 cells 值（正向查表，无反解）。
+        {
+            const LineRef* cls = cellLinesTable();
+            const uint8_t* lc = board.lineCells();
+            for (int y = 0; y < BOARD_SIZE; y++)
+                for (int x = 0; x < BOARD_SIZE; x++) {
+                    const LineRef* r = cls + (y * BOARD_SIZE + x) * 4;
+                    const uint8_t arr = (uint8_t)board.get(x, y);
+                    for (int k = 0; k < 4; k++) {
+                        const uint8_t lt = lc[(r[k].line * 15) + r[k].offset];
+                        if (lt != arr) {
+                            if (mismatches < 8) std::fprintf(stderr, "[gen-check] line mismatch g%d (%d,%d) k%d line%d off%d lt=%d arr=%d\n", g, x, y, k, r[k].line, r[k].offset, (int)lt, (int)arr);
+                            mismatches++;
+                        }
+                    }
+                }
+        }
     }
     return mismatches;
 }
