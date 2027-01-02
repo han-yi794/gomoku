@@ -863,16 +863,20 @@ static FusedTactics fusedTacticsLt(const uint8_t* lc, const uint8_t* lens, const
     return t;
 }
 
-// 位掩码版融合扫描（S5 第三步）：与 fusedTacticsLt 逐位等价——
-// 连段提取从 while 游走换到 15-bit 逐线颜色掩码的 ctz/clz 位运算（每方向 O(1)，
-// 无数据依赖循环）。掩码由 Board::updateLines 在 make/undo/set 时 O(1) 维护。
-static FusedTactics fusedTacticsBm(const uint16_t* lmask, const uint8_t* lens, const LineRef* r4,
-                                   int stone, const PatternBase& base) {
-    FusedTactics t;
-    int64_t preScore = 0, addScore = 0;
-    int preFour = 0, preOpen3 = 0, preClosed3 = 0;
-    int addFour = 0, addOpen3 = 0, addClosed3 = 0;
+// 位掩码版提取（S5 3b-3b 拆分）：档位（tierBm）与 pattern delta（deltaBm）分离——
+// 提取/分类逐位等同原 fusedTacticsBm（连段提取 = 15-bit 掩码 ctz/clz 位运算）。
+// 分离的收益：威胁格返回档位常数时完全跳过贡献累计/tail/int64 delta（安静格才
+// 消费 patternScore），且安静格的 deltaBm 复用 tierBm 已提取的 runs（零二次提取）。
+struct TierRuns {
+    LineRun runs[4];
     bool brokenThreeSeen = false;
+    bool five = false;
+    int four = -1;            // -1 无 / 0 冲四(含跳活三) / 1 活四
+    bool openThree = false;
+};
+
+static TierRuns tierBm(const uint16_t* lmask, const uint8_t* lens, const LineRef* r4, int stone) {
+    TierRuns t;
     const uint16_t* cm = lmask + (stone - 1) * 88;
     const uint16_t* em = lmask + (2 - stone) * 88;          // 对方颜色（EMPTY = 双色并集 bit==0）
     for (int d = 0; d < 4; d++) {
@@ -895,21 +899,37 @@ static FusedTactics fusedTacticsBm(const uint16_t* lmask, const uint8_t* lens, c
             const int bpos = o - r.backLen - 1;
             r.backOpen = (bpos >= 0) && !((om >> bpos) & 1u);   // 必须「空」
         } else { r.backLen = 0; r.backOpen = false; }
+        t.runs[d] = r;
         const int count = r.backLen + r.fwdLen + 1;
         if (count >= 5) t.five = true;
         if (count == 4 && r.backOpen && r.fwdOpen) { if (t.four < 1) t.four = 1; }
         else if (count == 4 && (r.backOpen || r.fwdOpen)) { if (t.four < 0) t.four = 0; }
         if (count == 3 && r.backOpen && r.fwdOpen) t.openThree = true;
-        if (count == 3 && !brokenThreeSeen) {
+        if (count == 3 && !t.brokenThreeSeen) {
             if (r.fwdOpen) {
                 const int jx = o + r.fwdLen + 2;
                 if (jx < len && ((m >> jx) & 1u)) {
                     const int jx2 = jx + 1;
                     const bool endOpen = (jx2 < len) && !((om >> jx2) & 1u);
-                    if (endOpen && r.backOpen) brokenThreeSeen = true;
+                    if (endOpen && r.backOpen) t.brokenThreeSeen = true;
                 }
             }
         }
+    }
+    if (t.brokenThreeSeen && t.four < 0) t.four = 0;
+    return t;
+}
+
+// 安静格的 patternScore：与 fusedTacticsBm 的 result 逐位一致——贡献只依赖 runs，
+// 求和顺序相同（d=0..3 同序 int64 累加）；tailBase = tailThreatBonus(base.*)，
+// 节点级不变量由调用方算一次传入（省去每格重复求值）。
+static int64_t deltaBm(const TierRuns& t, const PatternBase& base, int64_t tailBase) {
+    int64_t preScore = 0, addScore = 0;
+    int preFour = 0, preOpen3 = 0, preClosed3 = 0;
+    int addFour = 0, addOpen3 = 0, addClosed3 = 0;
+    for (int d = 0; d < 4; d++) {
+        const LineRun& r = t.runs[d];
+        const int count = r.backLen + r.fwdLen + 1;
         if (r.backLen > 0)
             addRunContribution(preScore, r.backLen, r.backOpen ? 2 : 1, preFour, preOpen3, preClosed3);
         if (r.fwdLen > 0)
@@ -917,14 +937,12 @@ static FusedTactics fusedTacticsBm(const uint16_t* lmask, const uint8_t* lens, c
         const int openEnds = (r.backOpen ? 1 : 0) + (r.fwdOpen ? 1 : 0);
         addRunContribution(addScore, count, openEnds, addFour, addOpen3, addClosed3);
     }
-    if (brokenThreeSeen && t.four < 0) t.four = 0;
     int64_t result = base.score + addScore - preScore;
     result += tailThreatBonus(base.four + addFour - preFour,
                               base.open3 + addOpen3 - preOpen3,
                               base.closed3 + addClosed3 - preClosed3);
-    result -= tailThreatBonus(base.four, base.open3, base.closed3);
-    t.patternScore = result;
-    return t;
+    result -= tailBase;
+    return result;
 }
 
 static FusedTactics fusedTactics(const Board& board, int x, int y, int stone, const PatternBase& base) {
@@ -1050,20 +1068,21 @@ static bool isCrossThreatIntersectionBm(const uint16_t* lmask, const uint8_t* le
     return axes >= 2;
 }
 
-// 候选排序分（位掩码版，S5 第三步）：与 quickMoveScoreLt 逐位同分，
-// 差分证据：qms-check 四方比对（legacy == fused == Lt == Bm）。
+// 候选排序分（位掩码版，S5 3b-3b）：档位先行——威胁格返回档位常数（跳过
+// 贡献累计/tail/delta），安静格的 deltaBm 复用 tierBm 已提取的 runs（零二次
+// 提取）；tail 基线（tailThreatBonus(base.*)）为节点级不变量，由调用方传入。
+// 与 quickMoveScoreLt 逐位同分（qms 四方 + BM_CHECK 双门禁）。
 static int64_t quickMoveScoreBm(const uint16_t* lmask, const uint8_t* lens, const LineRef* r4,
                                 int x, int y, int player,
-                                const PatternBase& ownBase, const PatternBase& enemyBase) {
+                                const PatternBase& ownBase, const PatternBase& enemyBase,
+                                int64_t tailOwn, int64_t tailEn) {
     int enemy = (player == BLACK) ? WHITE : BLACK;
     const uint16_t* cm = lmask + (player - 1) * 88;
     const uint16_t* em2 = lmask + (enemy - 1) * 88;
 
-    // 3b-1 邻接预检（行为逐位等价，qms 四方 + BM_CHECK 双门禁）：某色 4 线 ±1
-    // 全无邻子时，其 fused 输出恒为 {five=false, four=-1, openThree=false,
-    // patternScore = base.score + OPEN_ONE×n2}（addRunContribution 对 count==1
-    // 仅 openEnds==2 时 += OPEN_ONE，其余 0；n2 = 两端皆空的方向数，双色共享）。
-    // 无敌侧邻子时交叉威胁（m1/p1 需敌邻子）也恒 false，一并跳过。
+    // 3b-1 邻接预检（行为逐位等价）：某色 4 线 ±1 全无邻子 → 该色无任何档位、
+    // patternScore 恒为 base.score + OPEN_ONE×n2（n2 = 两端皆空方向数，双色共享，
+    // tail 项相消）；无敌侧邻子时交叉威胁（m1/p1 需敌邻子）也恒 false，一并跳过。
     bool ownFull = false, enFull = false;
     int n2 = 0;
     for (int d = 0; d < 4; d++) {
@@ -1084,36 +1103,35 @@ static int64_t quickMoveScoreBm(const uint16_t* lmask, const uint8_t* lens, cons
     const int64_t quietOwn = ownBase.score + (int64_t)OPEN_ONE * n2;
     const int64_t quietEn  = enemyBase.score + (int64_t)OPEN_ONE * n2;
 
-    FusedTactics own;
-    if (ownFull) own = fusedTacticsBm(lmask, lens, r4, player, ownBase);
-    else { own.five = false; own.four = -1; own.openThree = false; own.patternScore = quietOwn; }
+    TierRuns ownT;
+    if (ownFull) ownT = tierBm(lmask, lens, r4, player);
+    if (ownT.five) return 50000000;
 
-    if (own.five) return 50000000;
-
-    FusedTactics en;
-    if (enFull) en = fusedTacticsBm(lmask, lens, r4, enemy, enemyBase);
-    else { en.five = false; en.four = -1; en.openThree = false; en.patternScore = quietEn; }
-    if (en.five) return 45000000;
+    TierRuns enT;
+    if (enFull) enT = tierBm(lmask, lens, r4, enemy);
+    if (enT.five) return 45000000;
 
     if (enFull && isCrossThreatIntersectionBm(lmask, lens, r4, x, y, enemy)) {
         return CROSS_THREAT_BONUS;
     }
 
-    if (own.four == 1) return 30000000;
-    if (own.four == 0) return 15000000;
+    if (ownT.four == 1) return 30000000;
+    if (ownT.four == 0) return 15000000;
 
-    if (en.four == 1) return 25000000;
-    if (en.four == 0) return 12000000;
+    if (enT.four == 1) return 25000000;
+    if (enT.four == 0) return 12000000;
 
     int64_t score = 0;
-    if (own.openThree) score += 8000000;
-    if (en.openThree) score += 6000000;
+    if (ownT.openThree) score += 8000000;
+    if (enT.openThree) score += 6000000;
 
     int cx = BOARD_SIZE / 2, cy = BOARD_SIZE / 2;
     int dist = std::max(std::abs(x - cx), std::abs(y - cy));
     score += std::max(0, 100 - dist * 16) * 10;
 
-    score += (own.patternScore - (int64_t)(en.patternScore * 1.0)) / 100;
+    const int64_t ownPs = ownFull ? deltaBm(ownT, ownBase, tailOwn) : quietOwn;
+    const int64_t enPs  = enFull  ? deltaBm(enT, enemyBase, tailEn)  : quietEn;
+    score += (ownPs - (int64_t)(enPs * 1.0)) / 100;
 
     return score;
 }
@@ -1255,7 +1273,9 @@ int qmsVerify(int games, int seed) {
                 }
                 // S5 第三步差分：位掩码版（Bm）必须与线表版逐位同分
                 const uint16_t* lm = board.lineColorMasks();
-                const int64_t bmScore = quickMoveScoreBm(lm, lens, r4, x, y, player, ownBase, enemyBase);
+                const int64_t bmScore = quickMoveScoreBm(lm, lens, r4, x, y, player, ownBase, enemyBase,
+                                                          tailThreatBonus(ownBase.four, ownBase.open3, ownBase.closed3),
+                                                          tailThreatBonus(enemyBase.four, enemyBase.open3, enemyBase.closed3));
                 if (c != bmScore) {
                     if (mismatches < 8)
                         std::fprintf(stderr, "[qms-check] (%d,%d) game %d: lt=%lld bm=%lld\n", x, y, g, (long long)c, (long long)bmScore);
@@ -1416,6 +1436,9 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
         ownBase.score = evaluatePatterns(board, player, &ownBase.four, &ownBase.open3, &ownBase.closed3);
         enemyBase.score = evaluatePatterns(board, enemy, &enemyBase.four, &enemyBase.open3, &enemyBase.closed3);
     }
+    // 3b-3b：tail 基线为节点级不变量，提升到节点级只算一次（每格省一次求值）
+    const int64_t tailOwn = tailThreatBonus(ownBase.four, ownBase.open3, ownBase.closed3);
+    const int64_t tailEn = tailThreatBonus(enemyBase.four, enemyBase.open3, enemyBase.closed3);
     
     // 1. 邻域过滤（位运算版，2026-12-14）：膨胀掩码 → 只枚举「近子空格」。
     // 迭代顺序与原逐格扫描一致（y 升序、同行 x 升序——ctz 取最低置位），
@@ -1435,7 +1458,7 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
                 Move mv;
                 mv.pos = Point(x, y);
                 mv.player = board.getPlayer();
-                mv.score = quickMoveScoreBm(lm, lens, r4, x, y, board.getPlayer(), ownBase, enemyBase);
+                mv.score = quickMoveScoreBm(lm, lens, r4, x, y, board.getPlayer(), ownBase, enemyBase, tailOwn, tailEn);
 #ifdef GOMOKU_BM_CHECK
                 {
                     const uint8_t* lcCk = board.lineCells();
