@@ -1526,6 +1526,25 @@ std::vector<Move> generateCandidates(Board& board, int maxCandidates, bool isRoo
 
 // ============= NegaMax 搜索 =============
 
+// ===== P1G（S4 复审，2027-01-02；默认关，env P1G=1 开启）=====
+// 深层安静手截断：depth ≥ P1G_DEPTH 且窗口完全在 mate 带之外时，威胁档
+// （≥6M = 挡对方活三及以上）全保、安静手只留前 P1G_KEEP 个。P1 教训的三个
+// 守卫：mate 带窗口零接触（F5 的 n15 假胜根因位）、深度下限（变体 E 的 EASY
+// 档防盲）、只剪纯安静手（威胁内容全保）。窗口语义天然成立：每节点首个
+// 全宽子搜索不触发（alpha 在 loss 带内），后续窄窗子节点才截断。
+static bool p1gEnabled() {
+    static const bool v = [] { const char* e = std::getenv("P1G"); return e && std::atoi(e) != 0; }();
+    return v;
+}
+static int p1gDepthLimit() {
+    static const int v = [] { const char* e = std::getenv("P1G_DEPTH"); return e ? std::atoi(e) : 6; }();
+    return v;
+}
+static int p1gKeepQuiet() {
+    static const int v = [] { const char* e = std::getenv("P1G_KEEP"); return e ? std::atoi(e) : 6; }();
+    return v;
+}
+
 static int64_t negamax(Board& board, int64_t alpha, int64_t beta, int depth, uint64_t hash) {
     ctx().nodesVisited++;
     
@@ -1575,6 +1594,21 @@ static int64_t negamax(Board& board, int64_t alpha, int64_t beta, int depth, uin
                 break;
             }
         }
+    }
+
+    // P1G：深层安静手截断（mate 带窗口零接触 + 深度下限 + 只剪纯安静手）
+    if (p1gEnabled() && depth >= p1gDepthLimit() && alpha > LOSS_SCORE_CEIL && beta < WIN_SCORE_FLOOR) {
+        constexpr int64_t P1G_TIER_FLOOR = 6000000;   // 挡对方活三档（含以上全保）
+        const size_t kq = (size_t)std::max(0, p1gKeepQuiet());
+        size_t keep = 0;
+        int quietKept = 0;
+        while (keep < candidates.size()) {
+            if (candidates[keep].score >= P1G_TIER_FLOOR) { keep++; continue; }
+            if (quietKept >= kq) break;
+            quietKept++;
+            keep++;
+        }
+        if (keep < candidates.size()) candidates.resize(keep);
     }
     
     int64_t bestScore = -INT64_MAX;
