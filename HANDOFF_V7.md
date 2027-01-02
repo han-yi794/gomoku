@@ -290,6 +290,8 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
   - **双探针（v2 驱动器）**：每手同位双引擎探测，202 手日志显示分歧集中在带位翻转（25 处/2 局），中局面探针 13/13 全同；
   - **纪律**：速度类改动的 A/B 必须用 20s+ 标准仪器；5s 读数只作参考。
 - **S5 阶段终裁（2027-01-02，20s 标准仪器，8 配对 16 局，seed 20270102）**：**NEW 12.5 : OLD 3.5**——决定局 **10 : 1**（p≈0.6%）、5 和局。OLD 唯一胜局执黑；NEW 黑白两色均有胜局。判据：S5 步骤 1/2/3a/3b-1（逐线表 + Lt + 位掩码 + 邻接预检，行为逐位等价、等节点快 19%）**整体显著更强**。对照数据：OLD 自对弈 3.5:4.5（5s 仪器噪声带）、NEW vs OLD 5s 读数 5:11（混沌相位，已被 20s 终裁推翻）。**发布门禁：A/B 绿**。
+- **发布 20270102a 完成（2027-01-02）**：`d2e921c`（root 构建号 + docs/ 更新）→ Pages 字节级验证一致（99,863B，live build=20270102a）；**GitHub Release v1.3.0**（zip 222,299B，SHA256 `0e1d191f…`）。dist 单文件 node 冒烟为新门禁（`_dbg/test_dist_smoke.js` 生成器 + `check_embedded_wasm.js`）。
+- **采集管线 Windows 挂死根因修复（同日）**：execSync 的 timeout 在 Windows 只杀 cmd.exe 外壳，孙进程继承 stdout 管道不退出 → 管道读阻塞 → **事件环冻结 → 所有 setTimeout（硬杀/局上限/心跳）停摆**（local4 批僵 8h 实证）。修复：feat 改 spawn 直调（参数逐个传、超时 TerminateProcess）+ night_loop tee 实时日志 + 批号从最大值+1。修复后实测 ~145 标签/分钟。
 
 ### 18.4 换机后恢复本链路
 
