@@ -293,6 +293,14 @@ native\gomoku_cli.exe match --games 10 --budget 20000 --nnue _dbg/nnue_v7.bin
 - **发布 20270102a 完成（2027-01-02）**：`d2e921c`（root 构建号 + docs/ 更新）→ Pages 字节级验证一致（99,863B，live build=20270102a）；**GitHub Release v1.3.0**（zip 222,299B，SHA256 `0e1d191f…`）。dist 单文件 node 冒烟为新门禁（`_dbg/test_dist_smoke.js` 生成器 + `check_embedded_wasm.js`）。
 - **采集管线 Windows 挂死根因修复（同日）**：execSync 的 timeout 在 Windows 只杀 cmd.exe 外壳，孙进程继承 stdout 管道不退出 → 管道读阻塞 → **事件环冻结 → 所有 setTimeout（硬杀/局上限/心跳）停摆**（local4 批僵 8h 实证）。修复：feat 改 spawn 直调（参数逐个传、超时 TerminateProcess）+ night_loop tee 实时日志 + 批号从最大值+1。修复后实测 ~145 标签/分钟。
 
+### 22.7 下一步设计（2027-01-02 定稿；3b-3 两阶段 + S4 预审）
+
+**关键洞察（3b-1 后的账本）**：档位分（≥1200 万）都是**常数**——昂贵的 pattern delta 只有**安静格**消费（威胁格早退丢弃它）。因此：
+- **3b-3a（行为不变）**：逐线威胁点枚举图。每节点对**子数 ≥3 的线**（popcount 预筛，多数线跳过）用掩码 RLE 扫一遍（~20 ops/线），枚举该线的成五/冲四/活三点位及归属色 → 每候选 O(1) 查图得档位；威胁格直接返回档位常数（**跳过整段 fused**），安静格照旧全 fused。差分门禁：新 harness（枚举档位 vs fused 档位逐格比对，随机局 + BM_CHECK 式全搜索影子）。预期：强制局 gen 大降，安静局 +小幅开销。
+- **3b-3b（行为改变 → paired A/B）**：安静格排序代理（邻接加权计数替代 pattern delta）+ 安静格数量帽。候选集/排序改变，A/B 裁定；旧教训（剪枝负结果）先验偏低。
+- **S4 剪枝族重审（3b-3 之后）**：history/futility/move-count 在新地基（快 19% + 位掩码线状态）上复测；futility 需要 NNUE 静态评估的增量侧写。判据沿用 §22.3（18 夹具 + paired A/B ≥ 11:9）。
+- **深档蒸馏（决策挂起，等用户点头重开训练轴）**：46.7k+ 标签 vs v8 的 ~4.4k——12 倍数据；规格无关可直接蒸馏。这是已知最大单项储量，但训练轴三次判负结案在案，不自动重开。
+
 ### 18.4 换机后恢复本链路
 
 ```powershell
