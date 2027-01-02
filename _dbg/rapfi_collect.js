@@ -60,7 +60,22 @@ function rapfiThink(cmd, softMs) {
     proc.stdin.write(`INFO timeout_turn ${BUDGET}\n`);
     proc.stdin.write(cmd);
     const soft = setTimeout(() => {
-      if (waiter) { waiter = null; reject(new Error('rapfi soft timeout: ' + buf.slice(-120))); }
+      if (!waiter) return;
+      // 2027-01-02: 进程死亡检测——rapfi 中途崩溃（exitCode 非空/已 killed）时，
+      // 软超时重试会对着死进程无限循环（local9 game1 僵 4h：心跳活着、线数冻结、
+      // pbrain-rapfi 进程消失）。死亡走 hardKilled 契约 = 杀掉重生 + BOARD 重建重试。
+      if (proc.exitCode !== null || proc.killed) {
+        waiter = null;
+        clearTimeout(soft);
+        hardKills++;
+        console.error(`  ${WORKER}: rapfi died (exit=${proc.exitCode}) - respawning`);
+        try { proc.kill(); } catch (e) {}
+        resolve({ hardKilled: true });
+        setTimeout(spawnRapfi, 1500);
+        return;
+      }
+      waiter = null;
+      reject(new Error('rapfi soft timeout: ' + buf.slice(-120)));
     }, softMs);
     setTimeout(() => {
       if (!waiter) { clearTimeout(soft); return; }
