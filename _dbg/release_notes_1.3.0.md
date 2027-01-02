@@ -26,7 +26,7 @@
 
 ### 校验和
 
-- `gomoku_portable_1.3.0.zip` SHA256：见 release 页面
+- `gomoku_portable_1.3.0.zip` SHA256：0e1d191fb8f095375cd9cd79decf344f33bc774a27d4e4b3b71aec34b014ead1
 - 在线版：https://han-yi794.github.io/gomoku/ （同一构建，发布后）
 
 ### 门禁（发布前全绿）
