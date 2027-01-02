@@ -4,7 +4,6 @@
 // + 一次本机 CLI feat（我方 62 特征）。输出 native/nnue/dump_rapfi_<worker>.txt。
 // 注释行记录谱序；数据行 = label TAB 62特征。
 const { spawn } = require('child_process');
-const { execSync } = require('child_process');
 const fs = require('fs');
 
 const WORKER = process.argv[2] || 'w0';
@@ -82,16 +81,30 @@ function mapLabel(v) {
   if (Number.isFinite(x)) return x * 300;
   return null;
 }
+// 2027-01-02: execSync → spawn 直调。execSync 的 timeout 在 Windows 上杀的是
+// cmd.exe 外壳，孙进程 gomoku_cli.exe 继承 stdout 管道不退出 → 管道读永久阻塞 →
+// 事件环冻结 → 所有 setTimeout（120s 硬杀/45min 局上限/心跳）全部停摆——白天
+// local4 批第一局僵 8 小时的根因（pid 11248 从 09:17 僵到强杀）。spawn 直调无
+// 外壳，超时 child.kill() = TerminateProcess 真杀；参数逐个传无引号问题。
 function ourFeats(history) {
-  const cmd = history.map((m) => `${m[0]},${m[1]}`).join(' ');
-  // 2026-12-13: 必须带超时——CI 上 gomoku_cli.exe feat 偶发挂住（execSync 无超时 =
-  // 永久卡死），三个时间上限（单局/墙钟/任务）都检查不到 await 内部，worker 只能
-  // 被 330 分钟任务超时割死（run 49130242607 的 b/c 就这么跑了 5.5h）。60s 超时抛错，
-  // 由调用处已有的 try/catch 跳过该标签，循环继续、上限恢复生效。
-  const out = execSync(`"${CLI}" feat ${cmd}`, { encoding: 'utf8', timeout: 60000 });
-  const m = out.match(/feat:(.*)/);
-  if (!m) throw new Error('feat parse failed');
-  return m[1].trim();
+  return new Promise((resolve, reject) => {
+    const args = ['feat', ...history.map(([x, y]) => `${x},${y}`)];
+    const child = spawn(CLI, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const t = setTimeout(() => {
+      try { child.kill(); } catch (e) {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} }, 500);
+      reject(new Error('feat hard timeout 60s'));
+    }, 60000);
+    child.stdout.on('data', (d) => { out += d.toString(); });
+    child.on('error', (e) => { clearTimeout(t); reject(e); });
+    child.on('exit', () => {
+      clearTimeout(t);
+      const m = out.match(/feat:(.*)/);
+      if (m) resolve(m[1].trim());
+      else reject(new Error('feat parse failed: ' + out.slice(-80)));
+    });
+  });
 }
 function fiveRow(board, x, y, c) {
   for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
@@ -220,7 +233,7 @@ function checkpointCommit() {
       const label = r.eval !== null ? mapLabel(r.eval) : null;
       if (label !== null) {
         try {
-          const feats = ourFeats(history);
+          const feats = await ourFeats(history);
           fs.appendFileSync(OUT, `${label}\t${feats.split(/\s+/).join(' ')}\n`);
           totalLines++;
         } catch (e) { /* feat 失败跳过该手 */ }
