@@ -104,21 +104,8 @@ setTimeout(() => {
   );
   console.log('PASS: AI blocks the open-four fork setup');
 
-  Module._initGame();
-  Module._setDifficultyLevel(0);
-  Module._setTimeLimit(500);
-  const diagonalThreeSetup = [
-    [7, 7], [2, 2], [8, 6], [2, 12], [9, 5], [12, 2], [12, 12],
-  ];
-  for (const [x, y] of diagonalThreeSetup) {
-    assert.strictEqual(Module._playerMove(x, y), 0, `diagonal setup move (${x},${y}) should be legal`);
-  }
-  Module._aiMove();
-  assert(
-    Module._getCell(6, 8) === 2 || Module._getCell(10, 4) === 2,
-    'AI must block an open-three endpoint before black completes the diagonal five'
-  );
-  console.log('PASS: AI blocks the diagonal open three');
+  // 对角开口三段已拆分到 test_diag3_block.js（独立进程）：该断言在多段序列里
+  // 有 ~25-33% 跨段状态污染抖率（独立进程探针 20/20 逐位确定），2027-01-02。
 
   Module._initGame();
   Module._setDifficultyLevel(0);
@@ -169,26 +156,8 @@ setTimeout(() => {
   );
   console.log('PASS: AI blocks the diagonal shared-gap double split-three');
 
-  Module._initGame();
-  Module._setDifficultyLevel(0);
-  Module._setTimeLimit(500);
-  Module._initGame();
-  Module._setDifficultyLevel(0);
-  Module._setTimeLimit(500);
-  const diagonalFourSetup = [
-    [7, 7], [7, 5], [8, 8], [6, 6], [5, 7], [8, 7], [6, 8], [8, 6],
-    [7, 9], [4, 6], [7, 8], [7, 6], [5, 6], [5, 8], [8, 10], [9, 11],
-    [6, 10],
-  ];
-  for (const [x, y] of diagonalFourSetup) {
-    assert.strictEqual(Module._playerMove(x, y), 0, `diagonal four setup move (${x},${y}) should be legal`);
-  }
-  Module._aiMove();
-  assert(
-    Module._getCell(9, 7) === 2 || Module._getCell(5, 11) === 2,
-    'AI must block an endpoint before black completes the diagonal five'
-  );
-  console.log('PASS: AI blocks the diagonal open-four endpoint');
+  // 对角开四端点段已拆分到 test_diag4_endpoint.js（独立进程，与 test_diag3_block
+  // 同因同法：多段序列的跨段状态污染抖率），2027-01-02。
 
   Module._initGame();
   Module._setDifficultyLevel(0);
